@@ -1,8 +1,9 @@
-/home/openloop/openloop-projects/qwenboy/target/debug/build/gb-core/38350c42cf8d58b6/out/gb_core-38350c42cf8d58b6.d: gb-core/src/lib.rs Cargo.toml
+/home/openloop/openloop-projects/qwenboy/target/debug/build/gb-core/38350c42cf8d58b6/out/gb_core-38350c42cf8d58b6.d: gb-core/src/lib.rs gb-core/src/bus.rs Cargo.toml
 
-/home/openloop/openloop-projects/qwenboy/target/debug/build/gb-core/38350c42cf8d58b6/out/libgb_core-38350c42cf8d58b6.rmeta: gb-core/src/lib.rs Cargo.toml
+/home/openloop/openloop-projects/qwenboy/target/debug/build/gb-core/38350c42cf8d58b6/out/libgb_core-38350c42cf8d58b6.rmeta: gb-core/src/lib.rs gb-core/src/bus.rs Cargo.toml
 
 gb-core/src/lib.rs:
+gb-core/src/bus.rs:
 Cargo.toml:
 
 # env-dep:CLIPPY_ARGS=-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__
