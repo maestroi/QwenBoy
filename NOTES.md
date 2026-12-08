@@ -188,3 +188,9 @@
 - Test: after HALT halted=true, PC=0x0101 (1-byte, PC advanced at fetch); next step() leaves PC=0x0101 (early return, no fetch). Interrupt wake-up deferred to Phase 3 per PLAN.
 - Dead ends: none.
 - [qa] QA-PASS — Phase 1 inc 26 (HALT 0x76), commit 5f92809. | cargo test -p gb-core halt → "test cpu::tests::halt ... ok / 1 passed; 0 failed; 32 filtered out" — matches NOTES claim exactly. | ./verify.sh → "test result: ok. 33 passed; 0 failed" + "skipped: gb-cli not implemented yet" + "verify: OK", exit 0 — matches claim exactly. | Code check: cpu.rs has pub halted (l.11), false in reset (l.24), early-return before fetch (l.43-45), 0x76 arm (l.161), guard excludes 0x76 (l.93) — as described. | Test not vacuous: asserts halted=true + PC=0x0101 after HALT, then a second step() with a byte at 0x0101 leaves PC=0x0101 — real behaviour observed. | sh scripts/evidence.sh → "skipped" (gb-cli stub): ACCEPTANCE.md milestones 1/2 not met; author claimed none, consistent.
+
+## Phase 1, increment 27 — Misc opcodes: EI/DI (0xFB/0xF3)
+- Evidence: `cargo test -p gb-core ei_di` → `test cpu::tests::ei_di ... ok` / `1 passed; 0 failed; 33 filtered out`; `./verify.sh` → `test result: ok. 34 passed; 0 failed` + `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0. Commit 078e391.
+- `pub ime: bool` + `false` in reset(); two literal arms `0xFB => self.ime = true` / `0xF3 => self.ime = false` next to 0x76. No guard conflict: 0xF3 & 0x07 = 3 ≠ 0 (RET guard), 0xFB & 0xC7 = 0xC3 ≠ 0xC4 (CALL guard), not an RST low-3-bits arm. Delayed-EI belongs to Phase 3.
+- Test: reset ime=false; EI (0x0100) → ime=true, PC=0x0101; DI (0x0101) → ime=false, PC=0x0102 (1-byte opcodes, PC advanced at fetch).
+- Dead ends: none.
