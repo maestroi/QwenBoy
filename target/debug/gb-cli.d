@@ -1,1 +1,1 @@
-/home/openloop/openloop-projects/qwenboy/target/debug/gb-cli: /home/openloop/openloop-projects/qwenboy/gb-cli/src/main.rs
+/home/openloop/openloop-projects/qwenboy/target/debug/gb-cli: /home/openloop/openloop-projects/qwenboy/gb-cli/src/main.rs /home/openloop/openloop-projects/qwenboy/gb-core/src/bus.rs /home/openloop/openloop-projects/qwenboy/gb-core/src/cpu.rs /home/openloop/openloop-projects/qwenboy/gb-core/src/lib.rs
