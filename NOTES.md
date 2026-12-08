@@ -27,3 +27,8 @@
 ## Phase 0, increment 6 — evidence.min ratchet
 - `evidence.min` created with `1`; NOTES.md header already existed. `./verify.sh` → `skipped: no ROM` + `verify: OK`, exit=0.
 - `sh scripts/evidence.sh` → `skipped: no ROM`, exit=0 (no `roms/` yet, so min=1 not yet exercised).
+
+## Phase 0, increment 7 — Blargg test ROMs
+- Sources: `L-P/blargg-test-roms` (cpu_instrs.gb, instr_timing.gb), `mattcurrie/dmg-acid2` release v1.0 (dmg-acid2.gb) + repo `img/reference-dmg.png` as `dmg-acid2-reference.png` (160×144). `ls roms/`: all 4 present; `git status --short`: empty; `git check-ignore -v roms/cpu_instrs.gb` → `.gitignore:1:/roms/`.
+- `file roms/*.gb` → `Game Boy ROM image: "CPU_INSTRS"/"INSTR_TIMING" [MBC1]`, `"DMG-ACID2" [ROM ONLY]`.
+- Dead end/fix: with a ROM present, evidence.sh hit the gb-cli stub (`not implemented`, exit 1) → verify red. Patched evidence.sh to skip only that stub message (any other failure re-raises); remove when emulation lands. `sh scripts/evidence.sh` → `skipped: gb-cli not implemented yet` (exit 0); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK` (exit 0).

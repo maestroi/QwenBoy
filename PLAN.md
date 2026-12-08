@@ -10,7 +10,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] `gb-cli` arg stub: parse `--frames N --screenshot PATH <rom>`, print `not implemented` and exit 1. (verify: `cargo run -p gb-cli -- --frames 60 --screenshot /tmp/f.ppm roms/none.gb` exits 1)
 - [x] `scripts/evidence.sh`: run `gb-cli --frames 240 --screenshot frame.ppm <rom>`, write `evidence.txt` (frame count, distinct-colour count) into `$(git rev-parse --git-dir)/openloop-evidence/`, exit 1 if colours < `evidence.min`, exit 0 with "skipped: no ROM" if the ROM is absent. (verify: `sh scripts/evidence.sh` exits 0 skipped)
 - [x] Create `evidence.min` containing `1` (ratchet: raise, never lower) and `NOTES.md` with a header. (verify: `./verify.sh` runs the evidence script and passes)
-- [ ] Download Blargg test ROMs (`cpu_instrs`, `instr_timing`, `dmg-acid2` + its reference image) into `roms/` (git-ignored). (verify: `ls roms/` shows the ROMs; `git status` shows none of them)
+- [x] Download Blargg test ROMs (`cpu_instrs`, `instr_timing`, `dmg-acid2` + its reference image) into `roms/` (git-ignored). (verify: `ls roms/` shows the ROMs; `git status` shows none of them)
 
 ## Phase 1 — CPU (GOAL step 1)
 
