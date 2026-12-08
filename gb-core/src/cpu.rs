@@ -155,6 +155,11 @@ impl Cpu {
             // SCF: C=1; CCF: C toggled. Both clear N/H, preserve Z and A (mask keeps A+Z)
             0x37 => self.af = (self.af & 0xFF80) | 0x0010,
             0x3F => self.af = (self.af & 0xFF80) | (if self.flag_c() { 0 } else { 0x0010 }),
+            // CPL: A = !A; Z = result==0, H set, N cleared, C preserved
+            0x2F => {
+                let a = !((self.af >> 8) as u8);
+                self.af = ((a as u16) << 8) | ((a == 0) as u16) << 7 | 0x0020 | (self.af & 0x0010);
+            }
             // PUSH rr / POP rr — flags untouched
             0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
             0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
@@ -1683,6 +1688,29 @@ mod tests {
             cpu.af = af_in;
             cpu.step(&mut bus);
             assert_eq!(cpu.af, expected, "{opcode:#04x} af_in={af_in:#06x}");
+            assert_eq!(cpu.pc, 0x0101); // 1-byte opcode
+        }
+    }
+
+    #[test]
+    fn cpl() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // (af_in, expected_af): A complemented, Z = result==0, H set, N
+        // cleared, C preserved (mask keeps only the C bit of af_in).
+        let cases = [
+            (0x0100u16, 0xFE20), // A 0x01→0xFE, Z clear, C stays clear, H set
+            (0xFF00, 0x00A0),    // A 0xFF→0x00, Z set
+            (0x0110, 0xFE30),    // C set preserved (H+C = 0x30)
+            (0x0140, 0xFE20),    // N cleared, Z clear, C clear
+            (0x0180, 0xFE20),    // input Z set, result nonzero → Z cleared
+        ];
+        for (af_in, expected) in cases {
+            bus.write(0x0100, 0x2F);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "af_in={af_in:#06x}");
             assert_eq!(cpu.pc, 0x0101); // 1-byte opcode
         }
     }
