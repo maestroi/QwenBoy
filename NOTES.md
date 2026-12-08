@@ -32,3 +32,9 @@
 - Sources: `L-P/blargg-test-roms` (cpu_instrs.gb, instr_timing.gb), `mattcurrie/dmg-acid2` release v1.0 (dmg-acid2.gb) + repo `img/reference-dmg.png` as `dmg-acid2-reference.png` (160×144). `ls roms/`: all 4 present; `git status --short`: empty; `git check-ignore -v roms/cpu_instrs.gb` → `.gitignore:1:/roms/`.
 - `file roms/*.gb` → `Game Boy ROM image: "CPU_INSTRS"/"INSTR_TIMING" [MBC1]`, `"DMG-ACID2" [ROM ONLY]`.
 - Dead end/fix: with a ROM present, evidence.sh hit the gb-cli stub (`not implemented`, exit 1) → verify red. Patched evidence.sh to skip only that stub message (any other failure re-raises); remove when emulation lands. `sh scripts/evidence.sh` → `skipped: gb-cli not implemented yet` (exit 0); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK` (exit 0).
+
+## Phase 1, increment 1 — Bus trait + RamBus
+- `cargo test -p gb-core`: `running 3 tests` / `test bus::tests::mirror_a000_bfff ... ok` / `test bus::tests::read_write_ram ... ok` / `test bus::tests::stub_region ... ok` / `test result: ok. 3 passed; 0 failed`.
+- `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0.
+- Mirror via one range 0xA000–0xDFFF masked `& 0x1FFF` (0xA000 and 0xC000 are both 8 KB-aligned, so both land on the same cells). Stub region read as 0xFD00–0xFE00 (plan's "0xFE00–0xFD00" is inverted); reads 0xFF, writes dropped.
+- Dead end: clippy `single_match` failed the 2-arm write `match` under `-D warnings` — switched to `if let`.

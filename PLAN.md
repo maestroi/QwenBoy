@@ -14,7 +14,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 ## Phase 1 — CPU (GOAL step 1)
 
-- [ ] `gb-core/src/bus.rs`: `Bus` trait (`read`/`write` u8 by address) + `RamBus` (8 KB RAM, mirrors 0xA000–0xBFFF, 0xFE00–0xFD00 region stubbed). (verify: unit test read/write/mirror)
+- [x] `gb-core/src/bus.rs`: `Bus` trait (`read`/`write` u8 by address) + `RamBus` (8 KB RAM, mirrors 0xA000–0xBFFF, 0xFE00–0xFD00 region stubbed). (verify: unit test read/write/mirror)
 - [ ] `gb-core/src/cpu.rs`: registers PC/SP/AF/BC/DE/HL, flag helpers (z/n/h/c), reset state (PC=0x0100, AF=0x01B0, SP=0xFFFE). (verify: unit test reset state)
 - [ ] `gb-core/src/cpu.rs`: `step()` dispatch skeleton with NOP. (verify: unit test — NOP advances PC)
 - [ ] Loads: `LD r,r'`, `LD r,n`, `LD rr,nn` — flags untouched. (verify: unit tests per group)
