@@ -128,7 +128,13 @@ impl Cpu {
             // LDH (a8),A / LD A,(a8)
             0xE2 => {
                 let n = self.imm8(bus);
-                bus.write(0xFF00 + n as u16, self.get_r(7));
+                let v = self.get_r(7);
+                let addr = 0xFF00 + n as u16;
+                // SB/SC capture: writes to the serial data/control ports are logged
+                if addr == 0xFF01 || addr == 0xFF02 {
+                    self.serial.push(v);
+                }
+                bus.write(addr, v);
             }
             0xF2 => {
                 let n = self.imm8(bus);
