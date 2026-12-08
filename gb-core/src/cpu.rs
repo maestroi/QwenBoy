@@ -232,6 +232,17 @@ impl Cpu {
                         (self.af >> 8) as u8
                     };
                     self.af = (a_byte as u16) << 8 | (z << 7) | ((carry as u16) << 4);
+                } else if (0x40..=0x7F).contains(&sub) {
+                    // BIT b,r: Z = bit clear, N cleared, H set, C preserved; operand untouched.
+                    let bit = (sub >> 3) & 7;
+                    let idx = sub & 7;
+                    let v = if idx == 6 {
+                        bus.read(self.hl)
+                    } else {
+                        self.get_r(idx)
+                    };
+                    let z = ((v >> bit) & 1 == 0) as u16;
+                    self.af = (self.af & 0xFF00) | (z << 7) | 0x0020 | (self.af & 0x0010);
                 } else {
                     let a = (self.af >> 8) as u8;
                     let c = self.flag_c() as u8;
@@ -1427,5 +1438,50 @@ mod tests {
         assert_eq!(bus.read(0x0400), 0x80);
         assert_eq!(cpu.hl, 0x0400);
         assert_eq!(cpu.af, 0x5A10); // A byte kept, Z clear, C set
+    }
+
+    #[test]
+    fn cb_bit() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // BIT b,r: Z = bit clear, N cleared, H set, C preserved; operand and A untouched.
+        // (sub, af_in, expected_af) — BIT 7,A (0x7F) and BIT 0,A (0x47)
+        let cases = [
+            (0x7Fu8, 0x0010, 0x00B0), // BIT 7,A: bit7 of 0x00 clear -> Z set, C kept set
+            (0x7F, 0x8050, 0x8030), // BIT 7,A: bit7 of 0x80 set -> Z clear, N cleared (was set), C kept
+            (0x47, 0x0110, 0x0130), // BIT 0,A: bit0 of 0x01 set -> Z clear, C kept set
+            (0x47, 0x0000, 0x00A0), // BIT 0,A: bit0 of 0x00 clear -> Z set, C kept clear
+        ];
+        for (sub, af_in, expected) in cases {
+            bus.write(0x0100, 0xCB);
+            bus.write(0x0101, sub);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "CB {sub:#04x}");
+            assert_eq!(cpu.pc, 0x0102);
+        }
+
+        // BIT 3,B (0x58): B=0x08 bit3 set -> Z clear, H set; B and A untouched
+        bus.write(0x0200, 0xCB);
+        bus.write(0x0201, 0x58);
+        cpu.pc = 0x0200;
+        cpu.bc = 0x0800;
+        cpu.af = 0x5A00;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.bc, 0x0800);
+        assert_eq!(cpu.af, 0x5A20); // A kept, H set, Z/N/C clear
+
+        // BIT 5,(HL) (0x6E): mem[0x0400]=0x20 bit5 set -> Z clear; memory untouched
+        bus.write(0x0300, 0xCB);
+        bus.write(0x0301, 0x6E);
+        bus.write(0x0400, 0x20);
+        cpu.pc = 0x0300;
+        cpu.hl = 0x0400;
+        cpu.af = 0x5AF0;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0x0400), 0x20);
+        assert_eq!(cpu.hl, 0x0400);
+        assert_eq!(cpu.af, 0x5A30); // A kept, H set, C kept, Z/N clear
     }
 }
