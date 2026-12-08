@@ -43,3 +43,8 @@
 - `cargo test -p gb-core`: `test result: ok. 5 passed; 0 failed` (incl. `cpu::tests::reset_state`, `cpu::tests::flag_helpers`); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0.
 - Reset AF=0x01B0 → lower nibble 0xB0 sets Z/H/C, N clear — first draft of the flag test wrongly asserted "no flags" at reset; fixed before commit.
 - Dead end: none. `HINTS.md` absent; LESSONS.md/TOOLS.md followed (explicit `git add`, trailing newline kept via `cargo fmt --all`).
+
+## Phase 1, increment 3 — CPU step() dispatch skeleton + NOP
+- `cargo test -p gb-core`: `test result: ok. 6 passed; 0 failed` (incl. new `cpu::tests::nop_advances_pc`); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0.
+- `step(&mut self, bus: &mut impl Bus)`: read opcode @PC, PC+=1, `0x00 => NOP`, everything else `todo!()`. Non-NOP opcodes will need bus writes, so `&mut` from the start.
+- Dead end: RamBus can't host opcode tests — writes outside 0xA000–0xDFFF are dropped and reads return 0xFF (0x0100 reads 0xFF, not the stored 0x00). Added a tiny `HashMap`-backed `TestBus` in the cpu tests module instead.

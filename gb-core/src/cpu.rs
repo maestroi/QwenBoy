@@ -1,3 +1,5 @@
+use crate::bus::Bus;
+
 /// CPU: 16-bit register set + flag helpers.
 pub struct Cpu {
     pub pc: u16,
@@ -33,11 +35,47 @@ impl Cpu {
     pub fn flag_c(&self) -> bool {
         self.af & 0x10 != 0
     }
+
+    /// Fetch one opcode at PC and dispatch. Only NOP so far.
+    pub fn step(&mut self, bus: &mut impl Bus) {
+        let opcode = bus.read(self.pc);
+        self.pc = self.pc.wrapping_add(1);
+        match opcode {
+            0x00 => {} // NOP
+            _ => todo!("opcode {opcode:#04x} not implemented"),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+
+    /// Minimal addressable bus for opcode tests (RamBus stubs everything outside RAM).
+    #[derive(Default)]
+    struct TestBus {
+        mem: HashMap<u16, u8>,
+    }
+
+    impl Bus for TestBus {
+        fn read(&self, addr: u16) -> u8 {
+            self.mem.get(&addr).copied().unwrap_or(0)
+        }
+        fn write(&mut self, addr: u16, val: u8) {
+            self.mem.insert(addr, val);
+        }
+    }
+
+    #[test]
+    fn nop_advances_pc() {
+        let mut bus = TestBus::default();
+        bus.write(0x0100, 0x00); // NOP at the reset PC
+        let mut cpu = Cpu::reset();
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0101);
+        assert_eq!(cpu.af, 0x01B0); // NOP touches no flags
+    }
 
     #[test]
     fn reset_state() {
