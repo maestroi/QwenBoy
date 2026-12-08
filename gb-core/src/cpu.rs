@@ -10,6 +10,7 @@ pub struct Cpu {
     pub hl: u16,
     pub halted: bool,
     pub ime: bool,
+    bus: Option<Box<dyn Bus>>,
 }
 
 impl Cpu {
@@ -24,7 +25,25 @@ impl Cpu {
             hl: 0,
             halted: false,
             ime: false,
+            bus: None,
         }
+    }
+
+    /// Construct a CPU wired to a bus; `run()` then drives it until HALT.
+    pub fn new(bus: impl Bus + 'static) -> Self {
+        let mut cpu = Self::reset();
+        cpu.bus = Some(Box::new(bus));
+        cpu
+    }
+
+    /// Run instructions on the wired bus until HALT stops.
+    pub fn run(&mut self) {
+        // take/restore so `step` can borrow the bus without double-borrowing self
+        let mut bus = self.bus.take().expect("run() requires Cpu::new(bus)");
+        while !self.halted {
+            self.step(&mut *bus);
+        }
+        self.bus = Some(bus);
     }
 
     pub fn flag_z(&self) -> bool {
@@ -41,7 +60,7 @@ impl Cpu {
     }
 
     /// Fetch one opcode at PC and dispatch. NOP + register loads so far.
-    pub fn step(&mut self, bus: &mut impl Bus) {
+    pub fn step(&mut self, bus: &mut dyn Bus) {
         if self.halted {
             return;
         }
@@ -312,19 +331,19 @@ impl Cpu {
         }
     }
 
-    fn imm8(&mut self, bus: &mut impl Bus) -> u8 {
+    fn imm8(&mut self, bus: &mut dyn Bus) -> u8 {
         let n = bus.read(self.pc);
         self.pc = self.pc.wrapping_add(1);
         n
     }
 
-    fn imm16(&mut self, bus: &mut impl Bus) -> u16 {
+    fn imm16(&mut self, bus: &mut dyn Bus) -> u16 {
         let lo = self.imm8(bus);
         let hi = self.imm8(bus);
         u16::from_le_bytes([lo, hi])
     }
 
-    fn ld_r(&mut self, i: u8, bus: &mut impl Bus) {
+    fn ld_r(&mut self, i: u8, bus: &mut dyn Bus) {
         let n = self.imm8(bus);
         self.set_r(i, n);
     }
@@ -485,7 +504,7 @@ impl Cpu {
             (self.af & 0xFF10) | ((r == 0) as u16) << 7 | ((dec as u16) << 6) | ((h as u16) << 5);
     }
 
-    fn push_rr(&mut self, i: u8, bus: &mut impl Bus) {
+    fn push_rr(&mut self, i: u8, bus: &mut dyn Bus) {
         let v = self.get_rr(i);
         self.sp = self.sp.wrapping_sub(1);
         bus.write(self.sp, (v >> 8) as u8);
@@ -493,7 +512,7 @@ impl Cpu {
         bus.write(self.sp, v as u8);
     }
 
-    fn pop_rr(&mut self, i: u8, bus: &mut impl Bus) {
+    fn pop_rr(&mut self, i: u8, bus: &mut dyn Bus) {
         let lo = bus.read(self.sp);
         self.sp = self.sp.wrapping_add(1);
         let hi = bus.read(self.sp);
@@ -502,7 +521,7 @@ impl Cpu {
     }
 
     /// Pop the stack top into PC (RET).
-    fn ret(&mut self, bus: &mut impl Bus) {
+    fn ret(&mut self, bus: &mut dyn Bus) {
         let lo = bus.read(self.sp);
         self.sp = self.sp.wrapping_add(1);
         let hi = bus.read(self.sp);
@@ -511,7 +530,7 @@ impl Cpu {
     }
 
     /// Push the return address (PC already past opcode + 2 imm bytes) and jump (CALL).
-    fn call(&mut self, target: u16, bus: &mut impl Bus) {
+    fn call(&mut self, target: u16, bus: &mut dyn Bus) {
         let ret = self.pc;
         self.sp = self.sp.wrapping_sub(1);
         bus.write(self.sp, (ret >> 8) as u8);
@@ -1815,5 +1834,33 @@ mod tests {
             }
         }
         assert_eq!(got_cb, expected_cb, "CB-table trap set changed");
+    }
+
+    #[test]
+    fn run_loop_increments_byte() {
+        let mut bus = TestBus::default();
+        // LD HL,0xC000 / LD B,5 / loop: INC (HL); DEC B; JR NZ loop / HALT
+        let prog = [
+            (0x0100, 0x21),
+            (0x0101, 0x00),
+            (0x0102, 0xC0), // LD HL,0xC000
+            (0x0103, 0x06),
+            (0x0104, 0x05), // LD B,0x05
+            (0x0105, 0x34), // loop: INC (HL)
+            (0x0106, 0x05), // DEC B
+            (0x0107, 0x20),
+            (0x0108, 0xFC), // JR NZ, -4 -> 0x0105
+            (0x0109, 0x76), // HALT
+        ];
+        for (addr, byte) in prog {
+            bus.write(addr, byte);
+        }
+        let mut cpu = Cpu::new(bus);
+        cpu.run();
+        assert!(cpu.halted);
+        assert_eq!(cpu.pc, 0x010A); // stopped just past HALT
+        assert_eq!(cpu.bc, 0); // B counted down to 0
+        let bus = cpu.bus.take().unwrap(); // bus survived run()
+        assert_eq!(bus.read(0xC000), 5); // byte incremented once per loop pass
     }
 }
