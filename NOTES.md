@@ -281,3 +281,8 @@
 - Evidence: `cargo test -p gb-core cb_rot_family` → `test result: ok. 1 passed; 0 failed; 42 filtered out`; `cargo test -p gb-core exhaustive_dispatch` → `1 passed; 0 failed; 42 filtered out`; `cargo fmt --all && ./verify.sh` → `test result: ok. 43 passed; 0 failed` + `skipped: gb-cli not implemented yet` + `verify: OK`.
 - One `else if` arm `(0x00..=0x1F).contains(&sub) && sub & 7 != 7` before the accumulator-rotate `else`: kind via `sub & 0x18` (RLC/RRC/RL/RR), C = bit rotated out, old C rotates in for RL/RR, Z = result==0, N/H cleared, write back at idx 6, A byte kept. `expected_cb` → `vec![]` (no CB traps left).
 - Dead end: first draft encoded RRC C as 0x08 — reg field is `sub & 7`, so RRC C is 0x09 (0x08 is RRC B); the test caught it (bc stayed 0x0001).
+
+## Phase 1, increment 41 — Rotate Z flag (Z = result == 0)
+- Evidence: `cargo fmt --all && ./verify.sh` → `test result: ok. 43 passed; 0 failed` + `skipped: gb-cli not implemented yet` + `verify: OK`. Commit a489805.
+- All five rotate paths (main 0x07/0x0F/0x17/0x1F + CB accumulator `else`) now hoist `result` and OR in `((result == 0) as u16) << 7`. Flipped 3 test rows (cb_rotates 0x07/0x0F zero-result → af 0x0080, 0x1F zero-result → 0x0090; main_rotates 0x1F zero-result → 0x0090); all other rows have nonzero results and were unchanged.
+- Dead ends: none.
