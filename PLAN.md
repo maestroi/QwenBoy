@@ -53,7 +53,8 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 - [ ] `gb-core/src/timer.rs`: DIV tick + TIMA increments on DIV falling edge. (verify: unit tests)
 - [ ] Timer overflow: TMA reload on overflow, overflow raises IF timer bit. (verify: unit tests)
-- [ ] `gb-core/src/interrupts.rs`: IF/IE registers + EI delay slot. (verify: unit test)
+- [ ] `gb-core/src/interrupts.rs`: IF/IE registers. (verify: unit test)
+- [ ] EI delay slot: interrupts enabled one instruction after EI. (verify: unit test)
 - [ ] Interrupt dispatch in CPU `run()`: jump to vector, clear IF; halt-wakes-on-interrupt. (verify: unit test — scheduled interrupt runs its handler)
 
 ## Phase 4 — PPU (GOAL step 4)
@@ -82,8 +83,10 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [ ] Refactor `scripts/evidence.sh` to call `gb-cli --screenshot` (single code path). (verify: `./verify.sh` still passes, evidence files regenerated)
 - [ ] CLI terminal mode `--term`: render frame as ANSI half-block cells, paced at 60 fps with sleep. (verify: run manually on a ROM; frame visible and paced)
 - [ ] Install SDL2 (`sdl2-config` present). (verify: `sdl2-config --version`)
-- [ ] New workspace member `gb-sdl`: SDL2 window, blit frame texture, 60 fps pacing loop. (verify: `cargo build -p gb-sdl`; window opens manually)
-- [ ] Download Tobu Tobu Girl (MIT/CC) into `roms/` (git-ignored); boot it in `gb-sdl` and screenshot the title screen. (verify: title screen visible; paste evidence output into NOTES.md; raise `evidence.min`)
+- [ ] New workspace member `gb-sdl`: SDL2 window that opens. (verify: `cargo build -p gb-sdl`; window opens manually)
+- [ ] `gb-sdl` render loop: blit frame texture, paced at 60 fps. (verify: run manually; frame visible and paced)
+- [ ] Download Tobu Tobu Girl (MIT/CC) into `roms/` (git-ignored). (verify: `ls roms/` shows it; `git status` shows none of them)
+- [ ] Boot Tobu Tobu Girl in `gb-sdl` and screenshot the title screen. (verify: title screen visible; paste evidence output into NOTES.md; raise `evidence.min`)
 - [ ] Playable: scripted button presses (start/jump) via the CLI input file produce a gameplay frame that differs pixel-wise from the title frame. (verify: paste real evidence output into NOTES.md; raise `evidence.min`)
 
 ## Phase 7 — Audio (GOAL step 7, last; accuracy not required)
