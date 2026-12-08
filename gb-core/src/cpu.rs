@@ -160,8 +160,9 @@ impl Cpu {
                 self.call(target, bus);
             }
             op @ 0xC0..=0xFC if op & 0xC7 == 0xC4 => {
+                // imm16 is consumed even when not taken: skip the full 3 bytes
+                let target = self.imm16(bus);
                 if self.cond((op >> 3) & 7) {
-                    let target = self.imm16(bus);
                     self.call(target, bus);
                 }
             }
@@ -179,6 +180,19 @@ impl Cpu {
                 self.pc = self.pc.wrapping_add(e as u16);
             }
             0xE9 => self.pc = self.hl,
+            // Conditional jumps: JP cc,nn / JR cc,e8 — imm consumed even when not taken
+            0xC2 | 0xCA | 0xD2 | 0xDA => {
+                let target = self.imm16(bus);
+                if self.cond((opcode >> 3) & 3) {
+                    self.pc = target;
+                }
+            }
+            0x20 | 0x28 | 0x30 | 0x38 => {
+                let e = self.imm8(bus) as i8;
+                if self.cond((opcode >> 3) & 3) {
+                    self.pc = self.pc.wrapping_add(e as u16);
+                }
+            }
             // RET and conditional RET — flags untouched
             0xC9 => self.ret(bus),
             op @ 0xC0..=0xF8 if op & 0x07 == 0 => {
@@ -793,12 +807,12 @@ mod tests {
             assert_eq!(bus.read(0xFFFD), 0x01);
             assert_eq!(bus.read(0xFFFC), 0x03);
 
-            // skipped: PC advances past the opcode only, SP untouched, imm not consumed
+            // skipped: PC advances past the full 3-byte instruction, SP untouched
             cpu.pc = 0x0100;
             cpu.sp = 0xFFFE;
             cpu.af = skip_af;
             cpu.step(&mut bus);
-            assert_eq!(cpu.pc, 0x0101, "op {op:#04x} skipped");
+            assert_eq!(cpu.pc, 0x0103, "op {op:#04x} skipped");
             assert_eq!(cpu.sp, 0xFFFE);
         }
     }
@@ -877,6 +891,80 @@ mod tests {
         cpu.step(&mut bus);
         assert_eq!(cpu.pc, 0x1234);
         assert_eq!(cpu.af, 0x99F0);
+    }
+
+    #[test]
+    fn cond_jumps() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+
+        // JP cc,nn: (opcode, af that takes it, af that skips it)
+        let jp_cases = [
+            (0xC2u8, 0x0000, 0x0080), // JP NZ: taken when Z clear
+            (0xCA, 0x0080, 0x0000),   // JP Z: taken when Z set
+            (0xD2, 0x0000, 0x0010),   // JP NC: taken when C clear
+            (0xDA, 0x0010, 0x0000),   // JP C: taken when C set
+        ];
+        for (op, taken_af, skip_af) in jp_cases {
+            bus.write(0x0100, op);
+            bus.write(0x0101, 0x00);
+            bus.write(0x0102, 0x03);
+
+            // taken: jump to 0x0300
+            cpu.pc = 0x0100;
+            cpu.af = taken_af;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.pc, 0x0300, "op {op:#04x} taken");
+
+            // not taken: PC skips the full 3 bytes
+            cpu.pc = 0x0100;
+            cpu.af = skip_af;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.pc, 0x0103, "op {op:#04x} not taken");
+        }
+
+        // JR NZ forward: opcode at 0x0200, e = 5 → taken 0x0207, not taken 0x0202
+        bus.write(0x0200, 0x20);
+        bus.write(0x0201, 0x05);
+        cpu.pc = 0x0200;
+        cpu.af = 0x0000; // Z clear → taken
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0207);
+        cpu.pc = 0x0200;
+        cpu.af = 0x0080; // Z set → not taken, PC past opcode+imm
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0202);
+
+        // JR Z backward: opcode at 0x0300, e = -2 → taken lands back on 0x0300
+        bus.write(0x0300, 0x28);
+        bus.write(0x0301, 0xFE);
+        cpu.pc = 0x0300;
+        cpu.af = 0x0080;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0300);
+
+        // JR NC taken when C clear: 0x0502 + 3 = 0x0505
+        bus.write(0x0500, 0x30);
+        bus.write(0x0501, 0x03);
+        cpu.pc = 0x0500;
+        cpu.af = 0x0000;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0505);
+
+        // JR C taken when C set: 0x0602 + 2 = 0x0604; not taken → 0x0602
+        bus.write(0x0600, 0x38);
+        bus.write(0x0601, 0x02);
+        cpu.pc = 0x0600;
+        cpu.af = 0x0010;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0604);
+        cpu.pc = 0x0600;
+        cpu.af = 0x0000; // C clear → not taken
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0602);
+
+        // jumps never touch flags: af is still the last value we set
+        assert_eq!(cpu.af, 0x0000);
     }
 
     #[test]
