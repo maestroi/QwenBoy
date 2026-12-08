@@ -209,3 +209,8 @@
 - Dead ends/limits: `CP n` (0xFE) still traps `todo!` (inc-28 list), so the loop counter uses DEC B + JR NZ; test uses TestBus not RamBus (RamBus can't feed code at PC 0x0100 — LESSONS). `run()` has no step budget — infinite if a program never HALTs; gb-cli's N-frames increment (30) needs one.
 - [qa] QA-PASS — inc 29 "Wire CPU to Bus: Cpu::new(bus), run() loop, HALT stops", commits 4aa7e46/f1a7a1b. | ./verify.sh → "test result: ok. 36 passed; 0 failed" + "skipped: gb-cli not implemented yet" + "verify: OK", exit 0 — matches NOTES. | cargo test -p gb-core run_loop → "test cpu::tests::run_loop_increments_byte ... ok / 1 passed; 0 failed; 35 filtered out" — matches claim. | sh scripts/evidence.sh → "skipped: gb-cli not implemented yet" — ACCEPTANCE milestones 1/2 not met; none claimed, consistent. | Goal met, not vacuous: diff adds bus: Option<Box<dyn Bus>>, Cpu::new(), run() while !halted with take/restore; test runs a real program (INC (HL)×5, DEC B, JR NZ, HALT) via run() and asserts halted, PC=0x010A, B=0, byte 0xC000=5 read back — JR offset (−4 from 0x0109 → 0x0105) hand-checked correct.
 - [openloop] attempt 1 on "Collect serial writes (0xFF01/0xFF02) during `run()`. (verify: unit test — serial output captured)" failed: session failed or timed out (increment likely too big):
+
+## Phase 1, increment 30 — `serial: Vec<u8>` storage field on Cpu
+- Evidence: `cargo build -p gb-core` → `Finished dev profile`; `./verify.sh` → `test result: ok. 36 passed; 0 failed` + `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0.
+- `pub serial: Vec<u8>` next to `bus`, `serial: Vec::new()` in `reset()`. Storage only — nothing reads/writes it yet (inc 31 captures writes in the 0xE2 arm, inc 32 tests it).
+- Dead ends: none.

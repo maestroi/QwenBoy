@@ -10,6 +10,7 @@ pub struct Cpu {
     pub hl: u16,
     pub halted: bool,
     pub ime: bool,
+    pub serial: Vec<u8>,
     bus: Option<Box<dyn Bus>>,
 }
 
@@ -25,6 +26,7 @@ impl Cpu {
             hl: 0,
             halted: false,
             ime: false,
+            serial: Vec::new(),
             bus: None,
         }
     }
