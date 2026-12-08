@@ -2,3 +2,6 @@
 name = "gb-cli"
 version = "0.1.0"
 edition = "2021"
+
+[dependencies]
+gb-core = { path = "../gb-core" }
