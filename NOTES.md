@@ -221,3 +221,9 @@
 - 0xE2 arm now hoists `let v = self.get_r(7)` / `let addr = 0xFF00 + n as u16` and pushes `v` to `self.serial` when addr is 0xFF01/0xFF02, before `bus.write(addr, v)`. `run()` drives `step()`, so writes are collected during `run()`; no test added yet (inc 32 adds `serial_captured`).
 - Dead ends: none — `bus` is a `&mut dyn Bus` param (not `self.bus`), so `self.serial.push` alongside `bus.write` needs no take/restore dance.
 - [qa] QA-PASS — Phase 1 inc 31 (capture serial writes in 0xE2 arm), commits 6330044/c6ff350. | cargo fmt --all && ./verify.sh → "test result: ok. 36 passed; 0 failed" + "skipped: gb-cli not implemented yet" + "verify: OK", exit 0 — matches NOTES. | sh scripts/evidence.sh → "skipped: gb-cli not implemented yet" — ACCEPTANCE.md milestones 1/2 not met; author claimed none, consistent. | Code check: 0xE2 arm hoists v=get_r(7)/addr=0xFF00+n, pushes v to self.serial for 0xFF01/0xFF02 before bus.write; run() loops step() until halted — as claimed; commit touches only cpu.rs (no test yet, deferred to inc 32, honestly noted). | Goal met, not vacuous: standalone /tmp harness (FlatBus + LD A,0x42; LDH (0xFF01/02/00),A; HALT) ran real run() → cpu.serial == [0x42, 0x42], 0xFF00 write excluded, halted=true.
+
+## Phase 1, increment 32 — Unit test `serial_captured`
+- Evidence: `cargo test -p gb-core serial_captured` → `test cpu::tests::serial_captured ... ok` / `1 passed; 0 failed; 36 filtered out`; `./verify.sh` → `test result: ok. 37 passed; 0 failed` + `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0. Commit 51731fb.
+- Test: LD A,0x41 / LD (0xFF01),A / LD A,0x80 / LD (0xFF02),A / HALT via TestBus + `Cpu::new(bus)` + `run()`; asserts `cpu.serial == vec![0x41, 0x80]` and halted.
+- Gotcha: in this codebase the LDH-write arm is `0xE2` (real DMG uses 0xE0 for LD (a8),A; here 0xF2 is the LDH read) — program encodings must use 0xE2.
+- Dead ends: none.
