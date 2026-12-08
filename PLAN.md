@@ -35,7 +35,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] CB-prefix shifts: `SLA/SRA/SRL/SWAP`. (verify: unit tests)
 - [x] CB-prefix `BIT`: add one arm `sub @ 0x40..=0x7F` to the `0xCB` branch of `step()` in `gb-core/src/cpu.rs` (~line 207; read only that arm) — Z = bit clear, N cleared, H set, C preserved (rejection cause: failed attempt's mask forced C=1 and tests encoded it — NOTES.md Phase 1 inc 19). (verify: unit test `cb_bit` — C preserved with C set and cleared, Z both ways)
 - [x] CB-prefix `RES`: add one arm `sub @ 0x80..=0xBF` to the `0xCB` branch of `step()` in `gb-core/src/cpu.rs` — clear bit in r/(HL), flags untouched. (verify: unit test `cb_res` — result written, flags untouched)
-- [ ] CB-prefix `SET`: add one arm `sub @ 0xC0..=0xFF` to the `0xCB` branch of `step()` in `gb-core/src/cpu.rs` — set bit in r/(HL), flags untouched. (verify: unit test `cb_set` — result written, flags untouched)
+- [x] CB-prefix `SET`: add one arm `sub @ 0xC0..=0xFF` to the `0xCB` branch of `step()` in `gb-core/src/cpu.rs` — set bit in r/(HL), flags untouched. (verify: unit test `cb_set` — result written, flags untouched)
 - [ ] Misc opcodes: `DAA`. (verify: unit test)
 - [ ] Misc opcodes: `CPL/CCF/SCF/HALT/EI/DI`. (verify: unit test)
 - [ ] Exhaustive dispatch test: every byte 0x00–0xFF and every 0xCB byte dispatches (illegal opcodes trap with `todo!`). (verify: unit test iterating the opcode table)
