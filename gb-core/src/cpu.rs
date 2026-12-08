@@ -428,6 +428,34 @@ impl Cpu {
                             self.af = (result as u16) << 8 | (self.af & 0x00FF);
                         }
                     }
+                } else if (0x00..=0x1F).contains(&sub) && sub & 7 != 7 {
+                    // RLC/RRC/RL/RR r: C = bit rotated out, old C rotates in for RL/RR.
+                    let idx = sub & 7;
+                    let v = if idx == 6 {
+                        bus.read(self.hl)
+                    } else {
+                        self.get_r(idx)
+                    };
+                    let c = self.flag_c() as u8;
+                    let (result, carry) = match sub & 0x18 {
+                        0x00 => (v.rotate_left(1), v >> 7), // RLC
+                        0x08 => (v.rotate_right(1), v & 1), // RRC
+                        0x10 => ((v << 1) | c, v >> 7),     // RL: old C rotates in
+                        _ => ((v >> 1) | (c << 7), v & 1),  // RR: old C rotates in
+                    };
+                    if idx == 6 {
+                        bus.write(self.hl, result);
+                    } else {
+                        self.set_r(idx, result);
+                    }
+                    let z = (result == 0) as u16;
+                    // A byte only changes when r == A; (HL) and other regs keep it.
+                    let a_byte = if idx == 7 {
+                        result
+                    } else {
+                        (self.af >> 8) as u8
+                    };
+                    self.af = (a_byte as u16) << 8 | (z << 7) | ((carry as u16) << 4);
                 } else {
                     let a = (self.af >> 8) as u8;
                     let c = self.flag_c() as u8;
@@ -1913,6 +1941,51 @@ mod tests {
     }
 
     #[test]
+    fn cb_rot_family() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // RLC/RRC/RL/RR r: kind via sub & 0x18; C = bit rotated out, old C
+        // rotates in for RL/RR. Inputs start with flags set so N/H clearing is
+        // observable; Z sets on zero results. PC resets before each step.
+        // (sub, bc_in, af_in, bc_expected, af_expected)
+        let cases = [
+            (0x00u8, 0x8100, 0x5AF0, 0x0300, 0x5A10), // RLC B 0x81→0x03, C out 1
+            (0x09, 0x0001, 0x5AF0, 0x0080, 0x5A10),   // RRC C 0x01→0x80, C out 1
+            (0x10, 0x4000, 0x5AF0, 0x8100, 0x5A00),   // RL B 0x40→0x81 (old C in), C out 0
+            (0x18, 0x0100, 0x5AF0, 0x8000, 0x5A10),   // RR B 0x01→0x80 (old C in), C out 1
+            (0x00, 0x0000, 0x5A00, 0x0000, 0x5A80),   // RLC B 0x00→0x00, Z set
+        ];
+        for (sub, bc_in, af_in, bc_exp, af_exp) in cases {
+            bus.write(0x0100, 0xCB);
+            bus.write(0x0101, sub);
+            cpu.pc = 0x0100;
+            cpu.bc = bc_in;
+            cpu.af = af_in;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.bc, bc_exp, "CB {sub:#04x}");
+            assert_eq!(cpu.af, af_exp, "CB {sub:#04x}");
+            assert_eq!(cpu.pc, 0x0102);
+        }
+
+        // (HL) round-trip: RL then RR restores the byte; A preserved in af.
+        bus.write(0x0100, 0xCB);
+        bus.write(0x0101, 0x16); // RL (HL)
+        bus.write(0x0400, 0x40);
+        cpu.pc = 0x0100;
+        cpu.hl = 0x0400;
+        cpu.af = 0x5AF0; // C = 1
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0x0400), 0x81); // 0x40 << 1 | old C(1)
+        assert_eq!(cpu.af, 0x5A00); // Z clear, C out = bit7 of 0x40 = 0
+        bus.write(0x0100, 0xCB);
+        bus.write(0x0101, 0x1E); // RR (HL)
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0x0400), 0x40); // round-trip restored
+        assert_eq!(cpu.af, 0x5A10); // Z clear, C out = bit0 of 0x81 = 1
+    }
+
+    #[test]
     fn cb_bit() {
         let mut bus = TestBus::default();
         let mut cpu = Cpu::reset();
@@ -2190,11 +2263,9 @@ mod tests {
         }
         assert_eq!(got_main, expected_main, "main-table trap set changed");
 
-        // CB table: 0x07/0x0F/0x17/0x1F (rotates) and 0x20..=0xFF execute;
-        // the rest (real-hardware RLC/RLC/... encodings) trap until implemented.
-        let expected_cb: Vec<u8> = (0x00u8..=0x1F)
-            .filter(|s| !matches!(s, 0x07 | 0x0F | 0x17 | 0x1F))
-            .collect();
+        // CB table: every 0xCB byte 0x00..=0xFF now executes (RLC/RRC/RL/RR r,
+        // shifts, BIT, RES, SET, and the accumulator rotates). No traps left.
+        let expected_cb: Vec<u8> = vec![];
         let mut got_cb = Vec::new();
         for sub in 0x00u8..=0xFF {
             let mut bus = TestBus::default();
