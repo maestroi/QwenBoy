@@ -104,6 +104,21 @@ impl Cpu {
                 };
                 self.alu_sub(operand, op >= 0x98 && self.flag_c());
             }
+            // AND A,r (0xA0..0xA7) / XOR A,r (0xA8..0xAF) / OR A,r (0xB0..0xB7); index 6 = (HL)
+            op @ 0xA0..=0xB7 => {
+                let operand = if op & 7 == 6 {
+                    bus.read(self.hl)
+                } else {
+                    self.get_r(op & 7)
+                };
+                let a = (self.af >> 8) as u8;
+                let (result, h) = match op >> 4 {
+                    0xA if op & 8 == 0 => (a & operand, true), // AND: H set
+                    0xA => (a ^ operand, false),               // XOR
+                    _ => (a | operand, false),                 // OR
+                };
+                self.alu_logic(result, h);
+            }
             // PUSH rr / POP rr — flags untouched
             0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
             0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
@@ -255,6 +270,12 @@ impl Cpu {
         let z = result == 0;
         self.af =
             (result as u16) << 8 | 0x0040 | (z as u16) << 7 | (h as u16) << 5 | (c as u16) << 4;
+    }
+
+    /// AND/OR/XOR A,n: Z = result zero, N and C cleared, H set only for AND.
+    fn alu_logic(&mut self, result: u8, h: bool) {
+        let z = result == 0;
+        self.af = (result as u16) << 8 | (z as u16) << 7 | (h as u16) << 5;
     }
 
     fn push_rr(&mut self, i: u8, bus: &mut impl Bus) {
@@ -831,6 +852,65 @@ mod tests {
             (0x9D, 0x0010, 0x00, 0xFF70), // SBC A,L: 0-0-1 → H, C
             (0x9E, 0x8010, 0x80, 0xFF70), // SBC A,(HL): 0x80-0x80-1 → H, C
             (0x9F, 0x4200, 0x00, 0x00C0), // SBC A,A, C clear: 0x42-0x42 → Z
+        ];
+        for (op, af_in, operand, expected) in cases {
+            bus.write(0x0100, op);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.bc = 0;
+            cpu.de = 0;
+            cpu.hl = 0xC000;
+            match op & 7 {
+                0 => cpu.bc = (operand as u16) << 8, // B
+                1 => cpu.bc = operand as u16,        // C
+                2 => cpu.de = (operand as u16) << 8, // D
+                3 => cpu.de = operand as u16,        // E
+                4 => cpu.hl = (operand as u16) << 8, // H
+                5 => cpu.hl = operand as u16,        // L
+                6 => bus.write(0xC000, operand),     // (HL)
+                _ => {}                              // 7 = A, already in af_in
+            }
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "op {op:#04x}");
+            assert_eq!(cpu.pc, 0x0101);
+        }
+    }
+
+    #[test]
+    fn and_xor_or() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // (op, af_in [A in high byte], operand, expected af).
+        // AND cases start with N and/or C set to prove both are cleared;
+        // H is always set for AND. XOR/OR cases prove H/C stay clear.
+        let cases = [
+            // AND A,r — Z/N/H/C transitions
+            (0xA0u8, 0x0150, 0x01, 0x0120), // AND A,B: 1&1, H set, N/C cleared
+            (0xA1, 0x0F00, 0xF0, 0x00A0),   // AND A,C: 0x0F&0xF0 → Z, H
+            (0xA2, 0x0500, 0x03, 0x0120),   // AND A,D: 5&3 → H only
+            (0xA3, 0x0C00, 0x0A, 0x0820),   // AND A,E: 0xC&0xA → H only
+            (0xA4, 0x0050, 0xFF, 0x00A0),   // AND A,H: 0&0xFF → Z, H, N/C cleared
+            (0xA5, 0x8000, 0x80, 0x8020),   // AND A,L: 0x80&0x80 → H only
+            (0xA6, 0x0050, 0x0F, 0x00A0),   // AND A,(HL): memory operand → Z, H
+            (0xA7, 0x1100, 0x00, 0x1120),   // AND A,A: A&A → H only
+            // XOR A,r — H/C clear, Z on zero
+            (0xA8, 0x0150, 0x01, 0x0080), // XOR A,B: 1^1 → Z, N/C cleared
+            (0xA9, 0xFF00, 0x0F, 0xF000), // XOR A,C: 0xFF^0x0F → no flags
+            (0xAA, 0x0500, 0x05, 0x0080), // XOR A,D: 5^5 → Z
+            (0xAB, 0x0C50, 0x0A, 0x0600), // XOR A,E: C set ignored → 0xC^0xA
+            (0xAC, 0x0000, 0xFF, 0xFF00), // XOR A,H: 0^0xFF
+            (0xAD, 0x8000, 0x80, 0x0080), // XOR A,L: 0x80^0x80 → Z
+            (0xAE, 0x1000, 0x0F, 0x1F00), // XOR A,(HL): memory operand
+            (0xAF, 0x0550, 0x00, 0x0080), // XOR A,A: A^A → Z, N/C cleared
+            // OR A,r — H/C clear, Z on zero
+            (0xB0u8, 0x0100, 0x02, 0x0300), // OR A,B: 1|2
+            (0xB1, 0xF050, 0x0F, 0xFF00),   // OR A,C: N/C set cleared → 0xF0|0x0F
+            (0xB2, 0x0000, 0x00, 0x0080),   // OR A,D: 0|0 → Z
+            (0xB3, 0x0800, 0x08, 0x0800),   // OR A,E: 8|8
+            (0xB4, 0x0050, 0x80, 0x8000),   // OR A,H: C set cleared
+            (0xB5, 0x0100, 0x01, 0x0100),   // OR A,L: 1|1
+            (0xB6, 0x0000, 0xA5, 0xA500),   // OR A,(HL): memory operand
+            (0xB7, 0x0110, 0x00, 0x0100),   // OR A,A: C set cleared
         ];
         for (op, af_in, operand, expected) in cases {
             bus.write(0x0100, op);

@@ -3,7 +3,7 @@
 ## Where things live
 - Cargo workspace: root `Cargo.toml`, members `gb-core` (lib) + `gb-cli` (bin); register new modules in `gb-core/src/lib.rs`.
 - `gb-core/src/bus.rs` — `Bus` trait (`read`/`write` u8) + `RamBus`: 8 KB RAM at 0xC000–0xDFFF mirrored at 0xA000–0xBFFF via `& 0x1FFF`; everything outside RAM reads 0xFF, writes dropped.
-- `gb-core/src/cpu.rs` — `Cpu` (pc/sp/af/bc/de/hl), `reset()` (PC=0x0100, AF=0x01B0, SP=0xFFFE), `step(&mut self, bus: &mut impl Bus)` dispatch. Implemented: NOP, all LD/LDH, PUSH/POP, CALL/RET/RST + conditionals, INC/DEC rr, ADD HL, ADD/ADC, SUB/SBC; the rest hits `todo!()`. Helpers: `imm8`/`imm16`, `ld_r`, `get_r`/`set_r`, `get_rr`/`set_rr`, `get_rr_sp`, `push_rr`/`pop_rr`, `call`, `ret`, `cond`, `add_hl`, `alu_add`, `alu_sub`.
+- `gb-core/src/cpu.rs` — `Cpu` (pc/sp/af/bc/de/hl), `reset()` (PC=0x0100, AF=0x01B0, SP=0xFFFE), `step(&mut self, bus: &mut impl Bus)` dispatch. Implemented: NOP, all LD/LDH, PUSH/POP, CALL/RET/RST + conditionals, INC/DEC rr, ADD HL, ADD/ADC, SUB/SBC, AND/OR/XOR; the rest hits `todo!()`. Helpers: `imm8`/`imm16`, `ld_r`, `get_r`/`set_r`, `get_rr`/`set_rr`, `get_rr_sp`, `push_rr`/`pop_rr`, `call`, `ret`, `cond`, `add_hl`, `alu_add`, `alu_sub`, `alu_logic`.
 - `gb-cli/src/main.rs` — `gb-cli --frames N --screenshot PATH <rom>`; hand-rolled parse (no clap), bad args → usage on stderr, exit 1; prints `not implemented`, exit 1 until emulation lands.
 - `scripts/evidence.sh` — runs the first `roms/*.gb` through gb-cli (240 frames), writes `frame.ppm` + `evidence.txt` under `$(git rev-parse --git-dir)/openloop-evidence/`, ratchets against `evidence.min` (currently `1`).
 - `roms/` — git-ignored (`/roms/`): Blargg `cpu_instrs`/`instr_timing`, `dmg-acid2` + reference png, `tobudx.gb`. Never commit.
