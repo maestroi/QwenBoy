@@ -1758,4 +1758,62 @@ mod tests {
         assert!(!cpu.ime);
         assert_eq!(cpu.pc, 0x0102);
     }
+
+    /// Every byte 0x00–0xFF and every 0xCB byte must dispatch: either execute
+    /// or trap via `todo!` ("... not implemented"). Any other panic is a bug.
+    /// The trap lists are a ratchet: future increments move bytes to "executes".
+    #[test]
+    fn exhaustive_dispatch() {
+        let run = |bus: &mut TestBus| {
+            let mut cpu = Cpu::reset();
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                cpu.step(bus);
+            }))
+        };
+        let trapped = |res: Result<(), Box<dyn std::any::Any + Send>>| match res {
+            Ok(()) => None,
+            Err(e) => {
+                let msg = e
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| e.downcast_ref::<String>().map(String::as_str));
+                let msg = msg.unwrap_or("");
+                assert!(msg.contains("not implemented"), "unexpected panic: {msg}");
+                Some(())
+            }
+        };
+
+        // Main table. 0xCB gets a valid sub (0x07 RLCA) so it executes.
+        let expected_main: Vec<u8> = vec![
+            0x02, 0x07, 0x08, 0x0A, 0x0F, 0x10, 0x12, 0x17, 0x1A, 0x1F, 0x22, 0x2A, 0x32, 0x36,
+            0x3A, 0xC6, 0xCE, 0xD3, 0xD6, 0xD9, 0xDB, 0xDD, 0xDE, 0xE3, 0xE6, 0xEA, 0xEB, 0xED,
+            0xEE, 0xF6, 0xFA, 0xFD, 0xFE,
+        ];
+        let mut got_main = Vec::new();
+        for op in 0x00u8..=0xFF {
+            let mut bus = TestBus::default();
+            bus.write(0x0100, op);
+            bus.write(0x0101, 0x07); // CB sub-byte / imm8 filler
+            if trapped(run(&mut bus)).is_some() {
+                got_main.push(op);
+            }
+        }
+        assert_eq!(got_main, expected_main, "main-table trap set changed");
+
+        // CB table: 0x07/0x0F/0x17/0x1F (rotates) and 0x20..=0xFF execute;
+        // the rest (real-hardware RLC/RLC/... encodings) trap until implemented.
+        let expected_cb: Vec<u8> = (0x00u8..=0x1F)
+            .filter(|s| !matches!(s, 0x07 | 0x0F | 0x17 | 0x1F))
+            .collect();
+        let mut got_cb = Vec::new();
+        for sub in 0x00u8..=0xFF {
+            let mut bus = TestBus::default();
+            bus.write(0x0100, 0xCB);
+            bus.write(0x0101, sub);
+            if trapped(run(&mut bus)).is_some() {
+                got_cb.push(sub);
+            }
+        }
+        assert_eq!(got_cb, expected_cb, "CB-table trap set changed");
+    }
 }
