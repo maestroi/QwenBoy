@@ -55,10 +55,27 @@ impl Cpu {
             0x26 => self.ld_r(4, bus),
             0x2E => self.ld_r(5, bus),
             0x3E => self.ld_r(7, bus),
-            // LD r,r' — (HL) operands (src/dst index 6) and HALT (0x76) land in later increments
-            op @ 0x40..=0x7F if op & 0x07 != 6 && (op >> 3) & 7 != 6 => {
-                let v = self.get_r(op & 0x07);
-                self.set_r((op >> 3) & 7, v);
+            // LD r,r' / LD r,(HL) / LD (HL),r — HALT (0x76) lands in a later increment
+            op @ 0x40..=0x7F if op != 0x76 => {
+                let v = if op & 0x07 == 6 {
+                    bus.read(self.hl)
+                } else {
+                    self.get_r(op & 0x07)
+                };
+                if (op >> 3) & 7 == 6 {
+                    bus.write(self.hl, v);
+                } else {
+                    self.set_r((op >> 3) & 7, v);
+                }
+            }
+            // LDH (a8),A / LD A,(a8)
+            0xE2 => {
+                let n = self.imm8(bus);
+                bus.write(0xFF00 + n as u16, self.get_r(7));
+            }
+            0xF2 => {
+                let n = self.imm8(bus);
+                self.set_r(7, bus.read(0xFF00 + n as u16));
             }
             _ => todo!("opcode {opcode:#04x} not implemented"),
         }
@@ -268,5 +285,99 @@ mod tests {
         cpu.pc = 0x0500;
         cpu.step(&mut bus);
         assert_eq!(cpu.de, 0x3412);
+    }
+
+    #[test]
+    fn ld_hl_r() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        cpu.hl = 0xC000;
+        cpu.bc = 0x1234; // B=0x12
+        cpu.de = 0x5678; // E=0x78
+        cpu.af = 0x99F0; // A=0x99, all four flags set (distinctive)
+
+        // LD (HL),B (0x70)
+        bus.write(0x0100, 0x70);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xC000), 0x12);
+        assert_eq!(cpu.af, 0x99F0); // flags untouched
+
+        // LD (HL),E (0x73)
+        bus.write(0x0200, 0x73);
+        cpu.pc = 0x0200;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xC000), 0x78);
+
+        // LD (HL),A (0x77)
+        bus.write(0x0300, 0x77);
+        cpu.pc = 0x0300;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xC000), 0x99);
+        assert_eq!(cpu.af, 0x99F0);
+    }
+
+    #[test]
+    fn ld_r_hl() {
+        let mut bus = TestBus::default();
+        bus.write(0xC000, 0xAB);
+        bus.write(0xC001, 0xCD);
+        bus.write(0xC002, 0xEF);
+        bus.write(0xC003, 0x01);
+        let mut cpu = Cpu::reset();
+        cpu.hl = 0xC000;
+        cpu.af = 0x99F0; // distinctive flags; A byte gets overwritten below
+
+        // LD B,(HL) (0x46)
+        bus.write(0x0100, 0x46);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.bc, 0xAB00);
+        assert_eq!(cpu.af, 0x99F0); // flags untouched
+
+        // LD E,(HL) (0x5E)
+        bus.write(0x0200, 0x5E);
+        cpu.pc = 0x0200;
+        cpu.hl = 0xC001;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.de, 0x00CD);
+
+        // LD L,(HL) (0x6E) — self-referential: L takes the byte at (HL)
+        bus.write(0x0300, 0x6E);
+        cpu.pc = 0x0300;
+        cpu.hl = 0xC002;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.hl, 0xC0EF);
+
+        // LD A,(HL) (0x7E) — A byte changes, flag byte 0xF0 must not
+        bus.write(0x0400, 0x7E);
+        cpu.pc = 0x0400;
+        cpu.hl = 0xC003;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x01F0);
+    }
+
+    #[test]
+    fn ldh() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        cpu.af = 0x42F0; // A=0x42, all four flags set (distinctive)
+
+        // LD (0xFF80),A (0xE2 + imm 0x80)
+        bus.write(0x0100, 0xE2);
+        bus.write(0x0101, 0x80);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xFF80), 0x42);
+        assert_eq!(cpu.pc, 0x0102);
+        assert_eq!(cpu.af, 0x42F0); // flags untouched
+
+        // LD A,(0xFF10) (0xF2 + imm 0x10)
+        bus.write(0xFF10, 0x77);
+        bus.write(0x0200, 0xF2);
+        bus.write(0x0201, 0x10);
+        cpu.pc = 0x0200;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x77F0); // A=0x77, flag byte kept
     }
 }

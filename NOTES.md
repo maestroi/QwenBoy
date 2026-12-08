@@ -53,3 +53,8 @@
 - `cargo test -p gb-core`: `test result: ok. 9 passed; 0 failed` (new `ld_rr_nn`, `ld_r_n`, `ld_r_r_prime`); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0.
 - Flags untouched proven: `LD A,0x99` → af `0x01B0`→`0x99B0` (flag byte 0xB0 kept); `LD A,B` → `0x12B0`. `(HL)` operands + HALT (0x76) deliberately left to `todo!()` for later increments.
 - Dead ends: (1) `self.set_r(i, self.imm8(bus))` double-borrows self → added `ld_r` helper. (2) `get_r` for A first read `af as u8` — that's the flag byte; A is the HIGH byte of AF; caught by the `LD E,A` assertion. (3) Test bugs, not code bugs: `LD rr,nn` advances PC by 3, and `LD L,H` after `LD H,L` is unobservable (H already overwritten) → swapped in `LD L,D`.
+
+## Phase 1, increment 5 — Memory/port loads: LD (HL),r / LD r,(HL) / LDH
+- `cargo test -p gb-core` → `test result: ok. 12 passed; 0 failed` (new `ld_hl_r`, `ld_r_hl`, `ldh`); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`.
+- Flags-untouched proven with distinctive AF=0x99F0/0x42F0 kept across every load; one guard `op @ 0x40..=0x7F if op != 0x76` now routes all (HL) src/dst combos (index 6) through bus read/write — HALT still `todo!()`.
+- Dead ends: none new. LDH uses `0xFF00 + n as u16` (a8 unsigned, no wrap concern); TestBus HashMap covers IO addresses fine.
