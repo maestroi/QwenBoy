@@ -1871,4 +1871,28 @@ mod tests {
         let bus = cpu.bus.take().unwrap(); // bus survived run()
         assert_eq!(bus.read(0xC000), 5); // byte incremented once per loop pass
     }
+
+    #[test]
+    fn serial_captured() {
+        let mut bus = TestBus::default();
+        // LD A,0x41 / LD (0xFF01),A / LD A,0x80 / LD (0xFF02),A / HALT
+        let prog = [
+            (0x0100, 0x3E),
+            (0x0101, 0x41), // LD A,0x41
+            (0x0102, 0xE2),
+            (0x0103, 0x01), // LD (0xFF01),A
+            (0x0104, 0x3E),
+            (0x0105, 0x80), // LD A,0x80
+            (0x0106, 0xE2),
+            (0x0107, 0x02), // LD (0xFF02),A
+            (0x0108, 0x76), // HALT
+        ];
+        for (addr, byte) in prog {
+            bus.write(addr, byte);
+        }
+        let mut cpu = Cpu::new(bus);
+        cpu.run();
+        assert!(cpu.halted);
+        assert_eq!(cpu.serial, vec![0x41, 0x80]);
+    }
 }
