@@ -1,13 +1,13 @@
 # LESSONS — qwenboy playbook
 
 ## Where things live
-- Cargo workspace: root `Cargo.toml`, members `gb-core` (lib) + `gb-cli` (bin); new modules registered in `gb-core/src/lib.rs`.
+- Cargo workspace: root `Cargo.toml`, members `gb-core` (lib) + `gb-cli` (bin); register new modules in `gb-core/src/lib.rs` (`pub mod bus; pub mod cpu;`).
 - `gb-core/src/bus.rs` — `Bus` trait (`read`/`write` u8) + `RamBus`: 8 KB RAM 0xC000–0xDFFF mirrored to 0xA000–0xBFFF via `& 0x1FFF`; outside RAM reads 0xFF, writes dropped.
-- `gb-core/src/cpu.rs` — `Cpu` (pc/sp/af/bc/de/hl), `reset()` (PC=0x0100, AF=0x01B0, SP=0xFFFE), `step(&mut self, bus: &mut impl Bus)` dispatch. Implemented: NOP, LD/LDH, PUSH/POP, CALL/RET/RST + conditionals, INC/DEC rr, ADD HL, ADD/ADC/SUB/SBC/AND/OR/XOR/CP, JP/JR/JP HL; the rest is `todo!()`. Helpers: `imm8`/`imm16`, `ld_r`, `get_r`/`set_r`, `get_rr`/`set_rr`, `get_rr_sp`, `inc_rr`/`dec_rr`, `add_hl`, `alu_add`/`alu_sub`/`alu_cp`/`alu_logic`, `push_rr`/`pop_rr`, `call`, `ret`, `cond`.
+- `gb-core/src/cpu.rs` — `Cpu` (pc/sp/af/bc/de/hl), `reset()` (PC=0x0100, AF=0x01B0, SP=0xFFFE), `step(&mut self, bus: &mut impl Bus)` dispatch. Implemented: NOP, LD/LDH, PUSH/POP, CALL/RET/RST + conditionals, INC/DEC rr, ADD HL, ADD/ADC/SUB/SBC/AND/OR/XOR/CP, JP/JR/JP HL; everything else `todo!()`. Helpers: `imm8`/`imm16`, `ld_r`, `get_r`/`set_r`, `get_rr`/`set_rr`, `get_rr_sp`, `inc_rr`/`dec_rr`, `add_hl`, `alu_add`/`alu_sub`/`alu_cp`/`alu_logic`, `push_rr`/`pop_rr`, `call`, `ret`, `cond`, `flag_z`/`flag_n`/`flag_h`/`flag_c`.
 - `gb-cli/src/main.rs` — `gb-cli --frames N --screenshot PATH <rom>`; hand-rolled parse (no clap), bad args → usage on stderr, exit 1; prints `not implemented`, exit 1 until emulation lands.
-- `scripts/evidence.sh` — runs the first `roms/*.gb` through gb-cli (240 frames), writes `frame.ppm` + `evidence.txt` under `$(git rev-parse --git-dir)/openloop-evidence/`, ratchets against `evidence.min` (currently `1`).
+- `scripts/evidence.sh` — runs the first `roms/*.gb` through gb-cli (240 frames), writes `frame.ppm` + `evidence.txt` under `$(git rev-parse --git-dir)/openloop-evidence/`, fails if colors < `evidence.min` (currently `1`).
 - `roms/` — git-ignored (`/roms/`): Blargg `cpu_instrs`/`instr_timing`, `dmg-acid2` + reference PNG, `tobudx.gb`. Never commit.
-- Docs: `GOAL.md` rules, `PLAN.md` ordered increments, `NOTES.md` append-only per-increment history. `TOOLS.md` is stale (pre-bootstrap: claims no Cargo.toml and missing rustfmt/clippy — both wrong now; workspace exists, components installed).
+- Docs: `GOAL.md` rules, `PLAN.md` ordered increments, `NOTES.md` append-only per-increment history. `TOOLS.md` is stale (pre-bootstrap: claims no Cargo.toml and missing rustfmt/clippy — both wrong now).
 
 ## Commands that work
 - `./verify.sh` — the single gate: build → test → fmt --check → clippy -D warnings → evidence.sh. Run after every change.
@@ -28,7 +28,7 @@
 - Pair index 3 is AF in `get_rr`/`set_rr` but SP in `get_rr_sp`/`inc_rr`/`dec_rr` — pick the helper that matches.
 - Never double-borrow `self` across a bus read: `self.set_r(i, self.imm8(bus))` and `self.call(self.imm16(bus), bus)` fail to compile — read the operand into a local first (see `ld_r`, `call` in `cpu.rs`).
 - RET/CALL/RST read/write the stack *from* SP: the return address sits at SP (lo) / SP+1 (hi), exactly as PUSH leaves it — in tests place the stack top at SP=0xFFFC, not 0xFFFE.
-- Guard arms are disjoint by bit pattern (RET `op & 0x07 == 0`, CALL `op & 0xC7 == 0xC4`, RST low bits `111`); specific opcodes (0x00, 0xCD, 0xC9) get their own arms.
+- Guard arms are disjoint by bit pattern (RET `op & 0x07 == 0`, CALL `op & 0xC7 == 0xC4`, RST low bits `111`); specific opcodes (0x00, 0xCD, 0xC9) get their own arms; arm order is not load-bearing.
 - Flag math mixes u8/u16: cast operands to u16; `expr as u16 < x` parses as generic args — parenthesise the LHS `((a & 0x0F) as u16) < ...`.
 - Pick observable test pairs: `LD L,H` after `LD H,L` proves nothing (H already overwritten) — use e.g. `LD L,D`.
 - `scripts/evidence.sh` tolerates gb-cli's `not implemented` only as a stopgap (marked `shortcut:` inside it) — remove that branch when emulation lands.
