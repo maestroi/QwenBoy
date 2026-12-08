@@ -95,6 +95,15 @@ impl Cpu {
                 };
                 self.alu_add(operand, op >= 0x88 && self.flag_c());
             }
+            // SUB A,r (0x90..0x97) / SBC A,r (0x98..0x9F); index 6 = (HL)
+            op @ 0x90..=0x9F => {
+                let operand = if op & 7 == 6 {
+                    bus.read(self.hl)
+                } else {
+                    self.get_r(op & 7)
+                };
+                self.alu_sub(operand, op >= 0x98 && self.flag_c());
+            }
             // PUSH rr / POP rr — flags untouched
             0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
             0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
@@ -234,6 +243,18 @@ impl Cpu {
         let z = (sum as u8) == 0;
         let result = sum as u8;
         self.af = (result as u16) << 8 | (z as u16) << 7 | (h as u16) << 5 | (c as u16) << 4;
+    }
+
+    /// SUB/SBC A,n: Z = result zero, N set, H = borrow out of bit 3,
+    /// C = borrow out of bit 7 (carry_in included for SBC).
+    fn alu_sub(&mut self, n: u8, carry_in: bool) {
+        let a = (self.af >> 8) as u8;
+        let result = a.wrapping_sub(n).wrapping_sub(carry_in as u8);
+        let h = ((a & 0x0F) as u16) < (n as u16 & 0x0F) + carry_in as u16;
+        let c = (a as u16) < n as u16 + carry_in as u16;
+        let z = result == 0;
+        self.af =
+            (result as u16) << 8 | 0x0040 | (z as u16) << 7 | (h as u16) << 5 | (c as u16) << 4;
     }
 
     fn push_rr(&mut self, i: u8, bus: &mut impl Bus) {
@@ -760,6 +781,56 @@ mod tests {
             (0x8D, 0x0F10, 0x01, 0x1120), // ADC A,L: H from F+1+carry-in
             (0x8E, 0xFE10, 0x01, 0x00B0), // ADC A,(HL): FE+1+1 → Z, H, C
             (0x8F, 0x0110, 0x00, 0x0300), // ADC A,A: A+A+1
+        ];
+        for (op, af_in, operand, expected) in cases {
+            bus.write(0x0100, op);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.bc = 0;
+            cpu.de = 0;
+            cpu.hl = 0xC000;
+            match op & 7 {
+                0 => cpu.bc = (operand as u16) << 8, // B
+                1 => cpu.bc = operand as u16,        // C
+                2 => cpu.de = (operand as u16) << 8, // D
+                3 => cpu.de = operand as u16,        // E
+                4 => cpu.hl = (operand as u16) << 8, // H
+                5 => cpu.hl = operand as u16,        // L
+                6 => bus.write(0xC000, operand),     // (HL)
+                _ => {}                              // 7 = A, already in af_in
+            }
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "op {op:#04x}");
+            assert_eq!(cpu.pc, 0x0101);
+        }
+    }
+
+    #[test]
+    fn sub_sbc() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // (op, af_in [A in high byte], operand, expected af).
+        // SUB cases start with N clear (0x0040 not set) to prove N is set;
+        // SBC cases with carry-in start with C set (0x0010).
+        let cases = [
+            // SUB A,r — Z/N/H/C transitions
+            (0x90u8, 0x0500, 0x03, 0x0240), // SUB A,B: 5-3, no carries
+            (0x91, 0x0100, 0x02, 0xFF70),   // SUB A,C: 1-2 → H, C
+            (0x92, 0x0000, 0x10, 0xF050),   // SUB A,D: 0-0x10 → C only
+            (0x93, 0x0F00, 0x01, 0x0E40),   // SUB A,E: F-1 → no H/C
+            (0x94, 0x3000, 0x30, 0x00C0),   // SUB A,H: 0x30-0x30 → Z
+            (0x95, 0x0510, 0x05, 0x00C0),   // SUB A,L with C set: ignored → Z
+            (0x96, 0x8000, 0x01, 0x7F60),   // SUB A,(HL): 0x80-1 → H only
+            (0x97, 0x4200, 0x00, 0x00C0),   // SUB A,A: 0x42-0x42 → Z
+            // SBC A,r — carry_in joins the subtraction
+            (0x98, 0x0500, 0x03, 0x0240), // SBC A,B, C clear: same as SUB
+            (0x99, 0x0510, 0x03, 0x0140), // SBC A,C, C set: 5-3-1
+            (0x9A, 0x0110, 0x00, 0x00C0), // SBC A,D, C set: 1-0-1 → Z
+            (0x9B, 0x1010, 0x01, 0x0E60), // SBC A,E: 0x10-1-1 → H from carry_in, C clear
+            (0x9C, 0x0010, 0x01, 0xFE70), // SBC A,H: 0-1-1 → H, C
+            (0x9D, 0x0010, 0x00, 0xFF70), // SBC A,L: 0-0-1 → H, C
+            (0x9E, 0x8010, 0x80, 0xFF70), // SBC A,(HL): 0x80-0x80-1 → H, C
+            (0x9F, 0x4200, 0x00, 0x00C0), // SBC A,A, C clear: 0x42-0x42 → Z
         ];
         for (op, af_in, operand, expected) in cases {
             bus.write(0x0100, op);
