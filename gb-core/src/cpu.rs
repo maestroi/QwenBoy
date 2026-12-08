@@ -9,6 +9,7 @@ pub struct Cpu {
     pub de: u16,
     pub hl: u16,
     pub halted: bool,
+    pub ime: bool,
 }
 
 impl Cpu {
@@ -22,6 +23,7 @@ impl Cpu {
             de: 0,
             hl: 0,
             halted: false,
+            ime: false,
         }
     }
 
@@ -159,6 +161,9 @@ impl Cpu {
             0x27 => self.daa(),
             // HALT: stop until an interrupt (wake-up is Phase 3)
             0x76 => self.halted = true,
+            // EI/DI: interrupt-master-enable toggle (delay slot is Phase 3)
+            0xFB => self.ime = true,
+            0xF3 => self.ime = false,
             // SCF: C=1; CCF: C toggled. Both clear N/H, preserve Z and A (mask keeps A+Z)
             0x37 => self.af = (self.af & 0xFF80) | 0x0010,
             0x3F => self.af = (self.af & 0xFF80) | (if self.flag_c() { 0 } else { 0x0010 }),
@@ -1737,5 +1742,20 @@ mod tests {
         cpu.step(&mut bus);
         assert_eq!(cpu.pc, 0x0101);
         assert!(cpu.halted);
+    }
+
+    #[test]
+    fn ei_di() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        assert!(!cpu.ime);
+        bus.write(0x0100, 0xFB); // EI
+        cpu.step(&mut bus);
+        assert!(cpu.ime);
+        assert_eq!(cpu.pc, 0x0101);
+        bus.write(0x0101, 0xF3); // DI
+        cpu.step(&mut bus);
+        assert!(!cpu.ime);
+        assert_eq!(cpu.pc, 0x0102);
     }
 }
