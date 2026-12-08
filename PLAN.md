@@ -4,7 +4,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 ## Phase 0 — Bootstrap + evidence harness (before any emulation code)
 
-- [ ] Install lint components: `rustup component add rustfmt clippy`. (verify: `cargo fmt --version && cargo clippy --version`)
+- [x] Install lint components: `rustup component add rustfmt clippy`. (verify: `cargo fmt --version && cargo clippy --version`)
 - [ ] Create cargo workspace: root `Cargo.toml` with `[workspace]` and member `gb-core` (lib). (verify: `cargo build -p gb-core`)
 - [ ] Add member `gb-cli` (bin, `main.rs` prints `gb-cli 0.1`); add `/roms/` to a new `.gitignore`. (verify: `cargo build --all-targets && ./verify.sh`)
 - [ ] `gb-cli` arg stub: parse `--frames N --screenshot PATH <rom>`, print `not implemented` and exit 1. (verify: `cargo run -p gb-cli -- --frames 60 --screenshot /tmp/f.ppm roms/none.gb` exits 1)
