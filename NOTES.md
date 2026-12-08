@@ -262,3 +262,9 @@
 - Gotcha: every test case must reset `cpu.pc = 0x0100` before `step()` — PC advances at fetch, so a stale PC executes the wrong byte (caught before running).
 - Dead ends: none.
 - [qa] QA-PASS — inc 37 (commit 8e9c825). All NOTES claims true. | cargo test -p gb-core ld_bc_de_a16 → "1 passed; 0 failed; 40 filtered out"; exhaustive_dispatch → "1 passed; 0 failed; 40 filtered out" — match claims. | cargo fmt --all && ./verify.sh → "41 passed; 0 failed" + "skipped: gb-cli not implemented yet" + "verify: OK", exit 0 — matches claim. | Code check: 0x02/0x12 & 0x0A/0x1A use get_rr((op>>4)&3) (0→BC, 1→DE correct); 0xEA/0xFA read imm16 into a local before bus use; expected_main = 18 traps with the 6 dropped; test asserts round-trip, little-endian addr 0xC300, PC +1/+3, and flags untouched (af preserved with Z/H/C set) — goal met, not vacuous. | sh scripts/evidence.sh → "skipped: gb-cli not implemented yet" — ACCEPTANCE milestones 1/2 not met; author claimed none, consistent.
+
+## Phase 1, increment 38 — Immediate ALU ADD/ADC/SUB/SBC/AND/XOR/OR/CP A,n (0xC6/0xCE/0xD6/0xDE/0xE6/0xEE/0xF6/0xFE)
+- Evidence: `cargo test -p gb-core alu_imm` → `test result: ok. 1 passed; 0 failed; 41 filtered out`; `cargo test -p gb-core exhaustive_dispatch` → `1 passed; 0 failed`; `cargo fmt --all && ./verify.sh` → `test result: ok. 42 passed; 0 failed` + `skipped: gb-cli not implemented yet` + `verify: OK`.
+- One guard arm `op @ 0xC6..=0xFE if op & 0xC7 == 0xC6` next to the CALL guard mirrors the 0x80..=0xBF kind dispatch on `op >> 4` (C/D = add/sub, E = AND/XOR, F = OR/CP), operand always `imm8`, carry_in `op & 8 != 0 && flag_c()` for ADC/SBC. `expected_main` drops 8 → 10 illegal traps (0x08/0x10/0xD3/0xD9/0xDB/0xDD/0xE3/0xEB/0xED/0xFD).
+- Gotcha (NOTES inc 37 lesson re-hit): first test draft only set `cpu.pc = 0x0100` once — after case 1 PC=0x0102 and case 2 fetched the wrong byte (af 0xFF00 vs 0x0130). Every case must reset PC before `step()`.
+- Dead ends: none.

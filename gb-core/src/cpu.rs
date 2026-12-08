@@ -284,6 +284,32 @@ impl Cpu {
                     self.call(target, bus);
                 }
             }
+            // Immediate ALU: ADD/ADC/SUB/SBC/AND/XOR/OR/CP A,n. Mask is disjoint
+            // from CALL (& 0xC7 == 0xC4), RET (& 0x07 == 0) and RST guards.
+            op @ 0xC6..=0xFE if op & 0xC7 == 0xC6 => {
+                let n = self.imm8(bus);
+                match op >> 4 {
+                    0xC => self.alu_add(n, op & 8 != 0 && self.flag_c()),
+                    0xD => self.alu_sub(n, op & 8 != 0 && self.flag_c()),
+                    0xE => {
+                        let a = (self.af >> 8) as u8;
+                        let (result, h) = if op & 8 == 0 {
+                            (a & n, true) // AND: H set
+                        } else {
+                            (a ^ n, false) // XOR
+                        };
+                        self.alu_logic(result, h);
+                    }
+                    _ => {
+                        if op & 8 == 0 {
+                            let a = (self.af >> 8) as u8;
+                            self.alu_logic(a | n, false); // OR
+                        } else {
+                            self.alu_cp(n); // CP: A unchanged
+                        }
+                    }
+                }
+            }
             // RST n — push return address, jump to fixed vector (op & 0x38)
             op @ (0xC7 | 0xCF | 0xD7 | 0xDF | 0xE7 | 0xEF | 0xF7 | 0xFF) => {
                 self.call((op & 0x38) as u16, bus);
@@ -1730,6 +1756,106 @@ mod tests {
     }
 
     #[test]
+    fn alu_imm() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        cpu.pc = 0x0100;
+
+        // ADD A,n (0xC6): H = nibble carry, C = bit-7 carry; N/Z clear
+        cpu.af = 0x0FB0; // A=0x0F, old H/C set (must be recomputed)
+        bus.write(0x0100, 0xC6);
+        bus.write(0x0101, 0x01);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x1020); // 0x0F+0x01=0x10: H set, no C/Z
+        assert_eq!(cpu.pc, 0x0102);
+
+        cpu.af = 0xFF00;
+        bus.write(0x0100, 0xC6);
+        bus.write(0x0101, 0x02);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x0130); // 0x101: result 0x01, H+C set
+
+        // ADC A,n (0xCE): carry_in comes from the C flag
+        cpu.af = 0x5010; // C set
+        bus.write(0x0100, 0xCE);
+        bus.write(0x0101, 0x10);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x6100); // 0x50+0x10+1=0x61: no H/C
+
+        cpu.af = 0xFF10;
+        bus.write(0x0100, 0xCE);
+        bus.write(0x0101, 0x01);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x0130); // 0xFF+0x01+1=0x101: H+C set
+
+        // SUB A,n (0xD6): N set, H/C = borrows
+        cpu.af = 0x5000;
+        bus.write(0x0100, 0xD6);
+        bus.write(0x0101, 0x30);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x2040); // 0x20, no borrows, N set
+
+        // SBC A,n (0xDE): carry_in from C
+        cpu.af = 0x5010; // C set
+        bus.write(0x0100, 0xDE);
+        bus.write(0x0101, 0x20);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x2F60); // 0x50-0x20-1=0x2F: H set, C clear
+
+        cpu.af = 0x2000; // C clear
+        bus.write(0x0100, 0xDE);
+        bus.write(0x0101, 0x30);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0xF050); // wraps to 0xF0, C set
+
+        // AND A,n (0xE6): H set, N/C clear
+        cpu.af = 0xF010; // C set
+        bus.write(0x0100, 0xE6);
+        bus.write(0x0101, 0x3C);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x3020); // 0xF0 & 0x3C = 0x30
+
+        // XOR A,n (0xEE): Z set on zero, H/N/C clear
+        cpu.af = 0xFF10;
+        bus.write(0x0100, 0xEE);
+        bus.write(0x0101, 0xFF);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x0080); // 0xFF ^ 0xFF = 0
+
+        // OR A,n (0xF6): H/N/C clear
+        cpu.af = 0xF010;
+        bus.write(0x0100, 0xF6);
+        bus.write(0x0101, 0x0F);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0xFF00); // 0xF0 | 0x0F = 0xFF
+
+        // CP A,n (0xFE): Z on equal, N set, A unchanged
+        cpu.af = 0x5000;
+        bus.write(0x0100, 0xFE);
+        bus.write(0x0101, 0x50);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x50C0); // Z+N set, H/C clear
+
+        cpu.af = 0x1000;
+        bus.write(0x0100, 0xFE);
+        bus.write(0x0101, 0x21);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x1070); // 0x10 vs 0x21: H+C+N set, no Z
+    }
+
+    #[test]
     fn cb_shifts() {
         let mut bus = TestBus::default();
         let mut cpu = Cpu::reset();
@@ -2041,10 +2167,8 @@ mod tests {
         };
 
         // Main table. 0xCB gets a valid sub (0x07 RLCA) so it executes.
-        let expected_main: Vec<u8> = vec![
-            0x08, 0x10, 0xC6, 0xCE, 0xD3, 0xD6, 0xD9, 0xDB, 0xDD, 0xDE, 0xE3, 0xE6, 0xEB, 0xED,
-            0xEE, 0xF6, 0xFD, 0xFE,
-        ];
+        let expected_main: Vec<u8> =
+            vec![0x08, 0x10, 0xD3, 0xD9, 0xDB, 0xDD, 0xE3, 0xEB, 0xED, 0xFD];
         let mut got_main = Vec::new();
         for op in 0x00u8..=0xFF {
             let mut bus = TestBus::default();
