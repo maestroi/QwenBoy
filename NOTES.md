@@ -18,3 +18,8 @@
 - `cargo run -p gb-cli -- --frames 60 --screenshot /tmp/f.ppm roms/none.gb` → prints `not implemented`, exit=1. `./verify.sh`: `verify: OK`.
 - Manual parse loop, no clap dep; missing/invalid args → usage on stderr, exit 1.
 - Dead end: wrote main.rs without trailing newline — `cargo fmt --check` flagged it (same gotcha as increment 2); fixed via `cargo fmt --all`.
+
+## Phase 0, increment 5 — scripts/evidence.sh
+- `sh scripts/evidence.sh` → `skipped: no ROM`, exit=0 (no `roms/` yet). `./verify.sh` → `skipped: no ROM` + `verify: OK`, exit=0.
+- Run path untestable until a ROM exists (gb-cli still stubs `not implemented`); PPM colour parser checked standalone on a synthetic P6 file → `4` for 4 distinct pixels.
+- Dead end: none. `evidence.min` absent → script defaults min to 0 (next increment creates it with `1`).
