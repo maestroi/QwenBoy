@@ -150,6 +150,8 @@ impl Cpu {
                 };
                 self.alu_cp(operand);
             }
+            // DAA: decimal-adjust A (BCD correction after ADD/ADC/SUB/SBC)
+            0x27 => self.daa(),
             // PUSH rr / POP rr — flags untouched
             0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
             0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
@@ -426,6 +428,33 @@ impl Cpu {
     fn alu_logic(&mut self, result: u8, h: bool) {
         let z = result == 0;
         self.af = (result as u16) << 8 | (z as u16) << 7 | (h as u16) << 5;
+    }
+
+    /// DAA: BCD-correct A after an add/sub. N preserved, H cleared,
+    /// Z = result zero. N=0: +6 when H or low nibble > 9, then -0x60 with
+    /// C set when C or A > 0x9F. N=1: -6 when H, -0x60 when C; C kept.
+    fn daa(&mut self) {
+        let mut a = (self.af >> 8) as u8;
+        let (n, h, c) = (self.flag_n(), self.flag_h(), self.flag_c());
+        let mut carry = c;
+        if n {
+            if h {
+                a = a.wrapping_sub(6);
+            }
+            if c {
+                a = a.wrapping_sub(0x60);
+            }
+        } else {
+            if h || (a & 0x0F) > 9 {
+                a = a.wrapping_add(6);
+            }
+            carry = c || a > 0x9F;
+            if carry {
+                a = a.wrapping_sub(0x60);
+            }
+        }
+        let z = a == 0;
+        self.af = (a as u16) << 8 | (z as u16) << 7 | (n as u16) << 6 | (carry as u16) << 4;
     }
 
     /// INC/DEC r flags: Z = result zero, N set for DEC, H = half carry (INC,
@@ -1599,5 +1628,33 @@ mod tests {
         cpu.step(&mut bus);
         assert_eq!(bus.read(0x0400), 0x30);
         assert_eq!(cpu.af, 0x5AF0);
+    }
+
+    #[test]
+    fn daa() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // (af_in, expected_af): A = af_in >> 8. N=0 rows: +6 when H or low
+        // nibble > 9, then -0x60 with C set when C or A > 0x9F. N=1 rows:
+        // -6 when H, -0x60 when C, C kept. H always cleared, N preserved.
+        let cases = [
+            (0x0A00u16, 0x1000), // A=0x0A: nibble 10 > 9 → +6 → 0x10, no carry
+            (0x1500, 0x1500),    // A=0x15: nibble 5, no flags → untouched
+            (0x9020, 0x9600),    // A=0x90, H: +6 → 0x96 ≤ 0x9F → C stays 0
+            (0x5010, 0xF010),    // A=0x50, C: -0x60 → 0xF0, C kept
+            (0x9B20, 0x4110),    // A=0x9B, H: +6 → 0xA1 > 0x9F → C=1, 0x41
+            (0x0000, 0x0080),    // A=0x00: zero result → Z set
+            (0x3050, 0xD050),    // N=1, C: -0x60 → 0xD0, N+C kept
+            (0x0F60, 0x0940),    // N=1, H: -6 → 0x09, C stays 0
+            (0x6050, 0x00D0),    // N=1, C: -0x60 → 0x00, Z set, N+C kept
+        ];
+        for (af_in, expected) in cases {
+            bus.write(0x0100, 0x27);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "DAA af_in={af_in:#06x}");
+            assert_eq!(cpu.pc, 0x0101); // 1-byte opcode
+        }
     }
 }
