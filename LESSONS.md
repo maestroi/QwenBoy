@@ -1,32 +1,30 @@
-# LESSONS — playbook for qwenboy
+# LESSONS — qwenboy playbook
 
 ## Where things live
-- Cargo workspace: root `Cargo.toml`, members `gb-core` (lib) + `gb-cli` (bin), resolver 2.
-- `gb-core/src/lib.rs` — module list; register new modules (`bus`, `cpu`, …) here.
-- `gb-core/src/bus.rs` — `Bus` trait (read/write u8) + `RamBus`: 8 KB RAM, mirror 0xA000–0xDFFF (`& 0x1FFF`), stub region 0xFD00–0xFE00 reads 0xFF, writes dropped.
-- `gb-core/src/cpu.rs` — registers, flag helpers, reset (PC=0x0100, AF=0x01B0, SP=0xFFFE); `step()` not yet — next `PLAN.md` item.
-- `gb-cli/src/main.rs` — `gb-cli --frames N --screenshot PATH <rom>`; hand-rolled parse (no clap), missing/invalid args → usage on stderr, exit 1; prints `not implemented`, exit 1 until emulation lands.
-- `scripts/evidence.sh` — first `roms/*.gb`, 240 frames via gb-cli, writes `frame.ppm` + `evidence.txt` into `$(git rev-parse --git-dir)/openloop-evidence/`.
-- `evidence.min` — colour-count ratchet, currently `1`. `verify.sh` — build → test → fmt → clippy → evidence.sh.
-- `.gitignore` — `/roms/`; ROMs (Blargg `cpu_instrs`/`instr_timing`, `dmg-acid2` + reference png, `tobudx.gb`) live there, never committed.
+- Cargo workspace: root `Cargo.toml`, members `gb-core` (lib) + `gb-cli` (bin); register new modules in `gb-core/src/lib.rs`.
+- `gb-core/src/bus.rs` — `Bus` trait + `RamBus`: 8 KB RAM, mirror 0xA000–0xDFFF via `& 0x1FFF`; stub 0xFD00–0xFE00 reads 0xFF, writes dropped.
+- `gb-core/src/cpu.rs` — registers, flag helpers, reset (PC=0x0100, AF=0x01B0, SP=0xFFFE); `step(&mut self, bus: &mut impl Bus)` dispatches NOP + LD loads; every other opcode is `todo!()`.
+- `gb-cli/src/main.rs` — `gb-cli --frames N --screenshot PATH <rom>`; hand-rolled parse (no clap), bad args → usage on stderr, exit 1; prints `not implemented`, exit 1 until emulation lands.
+- `scripts/evidence.sh` — runs the first `roms/*.gb` through gb-cli (240 frames), writes `frame.ppm` + `evidence.txt` under `$(git rev-parse --git-dir)/openloop-evidence/`, ratchets against `evidence.min` (currently `1`).
+- `.gitignore` — only `/roms/`; ROMs (Blargg `cpu_instrs`/`instr_timing`, `dmg-acid2` + reference png, `tobudx.gb`) live there, never committed.
 - Docs: `GOAL.md` rules, `PLAN.md` ordered increments, `TOOLS.md` toolchain, `NOTES.md` per-increment history (append only).
 
 ## Commands that work
-- `./verify.sh` — the single gate; run after every change.
-- `cargo test -p gb-core`, `cargo build --all-targets`, `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`.
-- `cargo run -p gb-cli -- --frames 60 --screenshot /tmp/f.ppm roms/none.gb` → `not implemented`, exit 1 (expected).
-- `sh scripts/evidence.sh` → `skipped: gb-cli not implemented yet`, exit 0 (`skipped: no ROM` only if `roms/` is empty).
-- rustfmt + clippy components are installed (`rustup component add rustfmt clippy` done).
+- `./verify.sh` — the single gate: build → test → fmt --check → clippy -D warnings → evidence.sh. Run after every change.
+- `cargo test -p gb-core`, `cargo build --all-targets`, `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`.
+- `cargo run -p gb-cli -- --frames 60 --screenshot /tmp/f.ppm roms/none.gb` → `not implemented`, exit 1 (expected until emulation lands).
 
 ## Conventions
-- One small increment at a time, working unchecked `PLAN.md` items in order.
-- Never mark an increment done without pasting real `scripts/evidence.sh` output into `NOTES.md`.
+- Work `PLAN.md` in order, one small increment at a time; never mark an increment done without pasting real evidence output into `NOTES.md`.
 - `evidence.min` is a ratchet: raise it, never lower it.
 - Unit tests live inline (`#[cfg(test)] mod tests`) in the same file as the code.
+- Opcode tests need the `HashMap`-backed `TestBus` in `cpu.rs` tests, not `RamBus`: RamBus drops writes outside 0xA000–0xDFFF and reads 0xFF elsewhere, so PC 0x0100 won't return stored bytes.
 
 ## Mistakes and dead ends
-- Do NOT `git add -A`: 154 `target/` artifacts are tracked since the first commit; stage files explicitly (`git add gb-core/src/bus.rs`), `git rm -r --cached target` when convenient.
-- Every `.rs` file must end with a trailing newline or `cargo fmt --check` fails; run `cargo fmt --all` before committing if unsure.
+- Never `git add -A`: `target/` is tracked in this repo (190 artifacts); stage files explicitly (`git add gb-core/src/cpu.rs`), `git rm -r --cached target` when convenient.
+- Every `.rs` file must end with a newline or `cargo fmt --check` fails (even an empty file); run `cargo fmt --all` before committing.
 - clippy runs `-D warnings`: a two-arm `match` handling one arm trips `single_match` — use `if let`.
-- Reset AF=0x01B0 sets Z/H/C (low nibble 0xB0); don't assert "no flags" at reset in flag tests.
+- A register is the HIGH byte of `af`: reading A as `af as u8` returns the flag byte. Keep flag assertions (byte 0xB0 at reset) separate from A.
+- Reset AF=0x01B0 sets Z/H/C (low nibble 0xB0) — don't assert "no flags" at reset in flag tests.
+- `self.set_r(i, self.imm8(bus))` double-borrows `self` — read the operand into a local first (see the `ld_r` helper in `cpu.rs`).
 - `scripts/evidence.sh` tolerates gb-cli's `not implemented` only as a stopgap (marked `shortcut:` inside it) — remove that branch when emulation lands.
