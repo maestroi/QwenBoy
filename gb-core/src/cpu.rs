@@ -80,6 +80,13 @@ impl Cpu {
             // PUSH rr / POP rr — flags untouched
             0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
             0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
+            // RET and conditional RET — flags untouched
+            0xC9 => self.ret(bus),
+            op @ 0xC0..=0xF8 if op & 0x07 == 0 => {
+                if self.cond((op >> 3) & 7) {
+                    self.ret(bus);
+                }
+            }
             _ => todo!("opcode {opcode:#04x} not implemented"),
         }
     }
@@ -159,6 +166,28 @@ impl Cpu {
         let hi = bus.read(self.sp);
         self.sp = self.sp.wrapping_add(1);
         self.set_rr(i, u16::from_le_bytes([lo, hi]));
+    }
+
+    /// Pop the stack top into PC (RET).
+    fn ret(&mut self, bus: &mut impl Bus) {
+        let lo = bus.read(self.sp);
+        self.sp = self.sp.wrapping_add(1);
+        let hi = bus.read(self.sp);
+        self.sp = self.sp.wrapping_add(1);
+        self.pc = u16::from_le_bytes([lo, hi]);
+    }
+
+    /// Condition flag test for RET/CALL/JR: index (op>>3)&7 → NZ/Z/NC/C/PO/PE/P/M.
+    /// PO/PE/P/M read the N flag (parity/overflow on DMG).
+    fn cond(&self, i: u8) -> bool {
+        match i {
+            0 => !self.flag_z(),
+            1 => self.flag_z(),
+            2 => !self.flag_c(),
+            3 => self.flag_c(),
+            4 | 6 => !self.flag_n(),
+            _ => self.flag_n(),
+        }
     }
 }
 
@@ -477,5 +506,54 @@ mod tests {
         assert_eq!(cpu.sp, 0xFFFF);
         assert_eq!(bus.read(0x0000), 0x42);
         assert_eq!(bus.read(0xFFFF), 0x42);
+    }
+
+    #[test]
+    fn ret_ops() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+
+        // Unconditional RET (0xC9): SP points at the low byte (0xFFFC), pops 0x0200
+        bus.write(0xFFFD, 0x02);
+        bus.write(0xFFFC, 0x00);
+        bus.write(0x0100, 0xC9);
+        cpu.pc = 0x0100;
+        cpu.sp = 0xFFFC;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0200);
+        assert_eq!(cpu.sp, 0xFFFE);
+        assert_eq!(cpu.af, 0x01B0); // flags untouched
+
+        // Conditional variants: (opcode, af that takes it, af that skips it)
+        let cases = [
+            (0xC0u8, 0x0000, 0x0080), // RET NZ
+            (0xC8, 0x0080, 0x0000),   // RET Z
+            (0xD0, 0x0000, 0x0010),   // RET NC
+            (0xD8, 0x0010, 0x0000),   // RET C
+            (0xE0, 0x0000, 0x0040),   // RET PO (N clear)
+            (0xE8, 0x0040, 0x0000),   // RET PE
+            (0xF0, 0x0000, 0x0040),   // RET P (N clear)
+            (0xF8, 0x0040, 0x0000),   // RET M
+        ];
+        for (op, taken_af, skip_af) in cases {
+            // taken: PC gets the stack top (SP at the low byte, as PUSH leaves it)
+            bus.write(0xFFFD, 0x03);
+            bus.write(0xFFFC, 0x00);
+            bus.write(0x0100, op);
+            cpu.pc = 0x0100;
+            cpu.sp = 0xFFFC;
+            cpu.af = taken_af;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.pc, 0x0300, "op {op:#04x} taken");
+            assert_eq!(cpu.sp, 0xFFFE);
+
+            // skipped: PC only advances past the opcode, SP untouched
+            bus.write(0x0100, op);
+            cpu.pc = 0x0100;
+            cpu.af = skip_af;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.pc, 0x0101, "op {op:#04x} skipped");
+            assert_eq!(cpu.sp, 0xFFFE); // unchanged by a skipped RET
+        }
     }
 }
