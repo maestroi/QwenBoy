@@ -3,7 +3,7 @@
 ## Where things live
 - Cargo workspace: root `Cargo.toml`, members `gb-core` (lib) + `gb-cli` (bin); register modules in `gb-core/src/lib.rs` (`pub mod bus; pub mod cpu;`).
 - `gb-core/src/bus.rs` — `Bus` trait (`read`/`write` u8) + `RamBus`: 8 KB RAM 0xC000–0xDFFF mirrored to 0xA000–0xBFFF via `& 0x1FFF`; outside RAM reads 0xFF, writes dropped.
-- `gb-core/src/cpu.rs` — `Cpu` (pc/sp/af/bc/de/hl), `reset()` (PC=0x0100, AF=0x01B0, SP=0xFFFE), `step(&mut self, bus: &mut impl Bus)`. Done: NOP, all LD incl. LDH/(HL), PUSH/POP, CALL/RET/RST + conditionals, INC/DEC rr/r, ADD HL, ADD/ADC/SUB/SBC/AND/OR/XOR/CP, JP/JR + conditionals, CB rotates + shifts (SLA/SRA/SRL/SWAP). Next: CB BIT/RES/SET; HALT (0x76) and rest `todo!()`. Helpers: `imm8`/`imm16`, `ld_r`, `get_r`/`set_r`, `get_rr`/`set_rr`, `get_rr_sp`, `inc_rr`/`dec_rr`, `add_hl`, `inc_dec_flags`, `alu_add`/`alu_sub`/`alu_cp`/`alu_logic`, `push_rr`/`pop_rr`, `call`, `ret`, `cond`, `flag_z`/`flag_n`/`flag_h`/`flag_c`.
+- `gb-core/src/cpu.rs` — `Cpu` (pc/sp/af/bc/de/hl), `reset()` (PC=0x0100, AF=0x01B0, SP=0xFFFE), `step(&mut self, bus: &mut impl Bus)`. Done: NOP, all LD incl. LDH/(HL), PUSH/POP, CALL/RET/RST + conditionals, INC/DEC rr/r, ADD HL, ADD/ADC/SUB/SBC/AND/OR/XOR/CP, JP/JR + conditionals, CB rotates + shifts (SLA/SRA/SRL/SWAP), CB BIT, CB RES. Next: CB SET, HALT (0x76) — everything else is `todo!()`. Helpers: `imm8`/`imm16`, `ld_r`, `get_r`/`set_r`, `get_rr`/`set_rr`, `get_rr_sp`, `inc_rr`/`dec_rr`, `add_hl`, `inc_dec_flags`, `alu_add`/`alu_sub`/`alu_cp`/`alu_logic`, `push_rr`/`pop_rr`, `call`, `ret`, `cond`, `flag_z`/`flag_n`/`flag_h`/`flag_c`.
 - `gb-cli/src/main.rs` — `gb-cli --frames N --screenshot PATH <rom>`; hand-rolled parse (no clap), bad args → usage on stderr, exit 1; prints `not implemented`, exit 1 until emulation lands.
 - `scripts/evidence.sh` — runs the first `roms/*.gb` through gb-cli (240 frames), writes `frame.ppm` + `evidence.txt` under `$(git rev-parse --git-dir)/openloop-evidence/`, fails if colors < `evidence.min` (currently `1`).
 - `roms/` — git-ignored (`/roms/`): Blargg `cpu_instrs`/`instr_timing`, `dmg-acid2` + reference PNG, `tobudx.gb`. Never commit.
@@ -31,6 +31,7 @@
 - Guard arms are disjoint by bit pattern (RET `op & 0x07 == 0`, CALL `op & 0xC7 == 0xC4`, RST low bits `111`); specific opcodes (0x00, 0xCD, 0xC9) get their own arms; arm order is not load-bearing.
 - Flag math mixes u8/u16: cast operands to u16; `expr as u16 < x` parses as generic args — parenthesise the LHS `((a & 0x0F) as u16) < ...`.
 - Recompute expected AF by hand before asserting: 0x80+0x80 has no H but 0x7F+0x01 does; DEC H set only when the low nibble is 0 (0x01→0x00 no H, 0x20→0x1F sets H); SLA with operand 0x40 gives C=0.
-- CB BIT/RES/SET: the last attempt was rejected — BIT must set N+H (0x0060) and preserve C; the rejected version set H+C (0x0030) with C forced to 1, and its tests encoded that bug.
+- CB reg field is 0=B, 1=C, 2=D, 3=E, 4=H, 5=L, 6=(HL), 7=A — `RES 3,B` is 0x98, not 0x99 (1 is C, not B). BIT/RES/SET need both a bit index `(sub>>3)&7` and a reg index `sub&7`.
+- CB BIT: Z = bit clear, N cleared, H set, C preserved — mask `(af & 0xFF00) | (z<<7) | 0x0020 | (af & 0x0010)`. A rejected attempt set H+C (0x0030), forcing C=1, and its tests encoded that bug.
 - Pick observable test pairs: `LD L,H` after `LD H,L` proves nothing (H already overwritten) — use e.g. `LD L,D`.
 - `scripts/evidence.sh` tolerates gb-cli's `not implemented` only as a stopgap (marked `shortcut:` inside it) — remove that branch when emulation lands.
