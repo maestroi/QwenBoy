@@ -36,13 +36,73 @@ impl Cpu {
         self.af & 0x10 != 0
     }
 
-    /// Fetch one opcode at PC and dispatch. Only NOP so far.
+    /// Fetch one opcode at PC and dispatch. NOP + register loads so far.
     pub fn step(&mut self, bus: &mut impl Bus) {
         let opcode = bus.read(self.pc);
         self.pc = self.pc.wrapping_add(1);
         match opcode {
             0x00 => {} // NOP
+            // LD rr,nn
+            0x01 => self.bc = self.imm16(bus),
+            0x11 => self.de = self.imm16(bus),
+            0x21 => self.hl = self.imm16(bus),
+            0x31 => self.sp = self.imm16(bus),
+            // LD r,n
+            0x06 => self.ld_r(0, bus),
+            0x0E => self.ld_r(1, bus),
+            0x16 => self.ld_r(2, bus),
+            0x1E => self.ld_r(3, bus),
+            0x26 => self.ld_r(4, bus),
+            0x2E => self.ld_r(5, bus),
+            0x3E => self.ld_r(7, bus),
+            // LD r,r' — (HL) operands (src/dst index 6) and HALT (0x76) land in later increments
+            op @ 0x40..=0x7F if op & 0x07 != 6 && (op >> 3) & 7 != 6 => {
+                let v = self.get_r(op & 0x07);
+                self.set_r((op >> 3) & 7, v);
+            }
             _ => todo!("opcode {opcode:#04x} not implemented"),
+        }
+    }
+
+    fn imm8(&mut self, bus: &mut impl Bus) -> u8 {
+        let n = bus.read(self.pc);
+        self.pc = self.pc.wrapping_add(1);
+        n
+    }
+
+    fn imm16(&mut self, bus: &mut impl Bus) -> u16 {
+        let lo = self.imm8(bus);
+        let hi = self.imm8(bus);
+        u16::from_le_bytes([lo, hi])
+    }
+
+    fn ld_r(&mut self, i: u8, bus: &mut impl Bus) {
+        let n = self.imm8(bus);
+        self.set_r(i, n);
+    }
+
+    /// 8-bit register by index: 0=B 1=C 2=D 3=E 4=H 5=L 7=A (6 unused).
+    fn get_r(&self, i: u8) -> u8 {
+        match i {
+            0 => (self.bc >> 8) as u8,
+            1 => self.bc as u8,
+            2 => (self.de >> 8) as u8,
+            3 => self.de as u8,
+            4 => (self.hl >> 8) as u8,
+            5 => self.hl as u8,
+            _ => (self.af >> 8) as u8, // 7 = A (high byte of AF)
+        }
+    }
+
+    fn set_r(&mut self, i: u8, v: u8) {
+        match i {
+            0 => self.bc = (self.bc & 0x00FF) | (v as u16) << 8,
+            1 => self.bc = (self.bc & 0xFF00) | v as u16,
+            2 => self.de = (self.de & 0x00FF) | (v as u16) << 8,
+            3 => self.de = (self.de & 0xFF00) | v as u16,
+            4 => self.hl = (self.hl & 0x00FF) | (v as u16) << 8,
+            5 => self.hl = (self.hl & 0xFF00) | v as u16,
+            _ => self.af = (self.af & 0x00FF) | (v as u16) << 8,
         }
     }
 }
@@ -97,5 +157,116 @@ mod tests {
         assert!(cpu.flag_z() && cpu.flag_n() && cpu.flag_h() && cpu.flag_c());
         cpu.af = 0x01B0; // reset value: Z/H/C set, N clear
         assert!(cpu.flag_z() && !cpu.flag_n() && cpu.flag_h() && cpu.flag_c());
+    }
+
+    #[test]
+    fn ld_rr_nn() {
+        let mut bus = TestBus::default();
+        // LD BC,0x1234
+        bus.write(0x0100, 0x01);
+        bus.write(0x0101, 0x34);
+        bus.write(0x0102, 0x12);
+        let mut cpu = Cpu::reset();
+        cpu.step(&mut bus);
+        assert_eq!(cpu.bc, 0x1234);
+        assert_eq!(cpu.pc, 0x0103); // opcode + 2 imm bytes
+        assert_eq!(cpu.af, 0x01B0); // flags untouched
+
+        // LD DE,0xABCD
+        bus.write(0x0200, 0x11);
+        bus.write(0x0201, 0xCD);
+        bus.write(0x0202, 0xAB);
+        cpu.pc = 0x0200;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.de, 0xABCD);
+
+        // LD HL,0x00FF
+        bus.write(0x0300, 0x21);
+        bus.write(0x0301, 0xFF);
+        bus.write(0x0302, 0x00);
+        cpu.pc = 0x0300;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.hl, 0x00FF);
+
+        // LD SP,0xFFE0
+        bus.write(0x0400, 0x31);
+        bus.write(0x0401, 0xE0);
+        bus.write(0x0402, 0xFF);
+        cpu.pc = 0x0400;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.sp, 0xFFE0);
+    }
+
+    #[test]
+    fn ld_r_n() {
+        let mut bus = TestBus::default();
+        // LD B,0x42
+        bus.write(0x0100, 0x06);
+        bus.write(0x0101, 0x42);
+        let mut cpu = Cpu::reset();
+        cpu.step(&mut bus);
+        assert_eq!(cpu.bc, 0x4200);
+        assert_eq!(cpu.pc, 0x0102);
+        assert_eq!(cpu.af, 0x01B0); // flags untouched
+
+        // LD E,0x5A
+        bus.write(0x0200, 0x1E);
+        bus.write(0x0201, 0x5A);
+        cpu.pc = 0x0200;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.de, 0x005A);
+
+        // LD L,0x7F
+        bus.write(0x0300, 0x2E);
+        bus.write(0x0301, 0x7F);
+        cpu.pc = 0x0300;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.hl, 0x007F);
+
+        // LD A,0x99 — A byte changes, flag byte (0xB0) must not
+        bus.write(0x0400, 0x3E);
+        bus.write(0x0401, 0x99);
+        cpu.pc = 0x0400;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x99B0);
+    }
+
+    #[test]
+    fn ld_r_r_prime() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        cpu.bc = 0x1234; // B=0x12 C=0x34
+        cpu.de = 0x5678; // D=0x56 E=0x78
+        cpu.hl = 0x9ABC; // H=0x9A L=0xBC
+
+        // LD A,B (0x78)
+        bus.write(0x0100, 0x78);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x12B0); // A=0x12, flags untouched
+
+        // LD D,C (0x51)
+        bus.write(0x0200, 0x51);
+        cpu.pc = 0x0200;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.de, 0x3478);
+
+        // LD H,L (0x65)
+        bus.write(0x0300, 0x65);
+        cpu.pc = 0x0300;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.hl, 0xBCBC);
+
+        // LD L,D (0x6A) — D is 0x34 now
+        bus.write(0x0400, 0x6A);
+        cpu.pc = 0x0400;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.hl, 0xBC34);
+
+        // LD E,A (0x5F) — A is now 0x12
+        bus.write(0x0500, 0x5F);
+        cpu.pc = 0x0500;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.de, 0x3412);
     }
 }

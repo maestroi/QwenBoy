@@ -48,3 +48,8 @@
 - `cargo test -p gb-core`: `test result: ok. 6 passed; 0 failed` (incl. new `cpu::tests::nop_advances_pc`); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0.
 - `step(&mut self, bus: &mut impl Bus)`: read opcode @PC, PC+=1, `0x00 => NOP`, everything else `todo!()`. Non-NOP opcodes will need bus writes, so `&mut` from the start.
 - Dead end: RamBus can't host opcode tests — writes outside 0xA000–0xDFFF are dropped and reads return 0xFF (0x0100 reads 0xFF, not the stored 0x00). Added a tiny `HashMap`-backed `TestBus` in the cpu tests module instead.
+
+## Phase 1, increment 4 — Loads: LD r,r' / LD r,n / LD rr,nn
+- `cargo test -p gb-core`: `test result: ok. 9 passed; 0 failed` (new `ld_rr_nn`, `ld_r_n`, `ld_r_r_prime`); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0.
+- Flags untouched proven: `LD A,0x99` → af `0x01B0`→`0x99B0` (flag byte 0xB0 kept); `LD A,B` → `0x12B0`. `(HL)` operands + HALT (0x76) deliberately left to `todo!()` for later increments.
+- Dead ends: (1) `self.set_r(i, self.imm8(bus))` double-borrows self → added `ld_r` helper. (2) `get_r` for A first read `af as u8` — that's the flag byte; A is the HIGH byte of AF; caught by the `LD E,A` assertion. (3) Test bugs, not code bugs: `LD rr,nn` advances PC by 3, and `LD L,H` after `LD H,L` is unobservable (H already overwritten) → swapped in `LD L,D`.
