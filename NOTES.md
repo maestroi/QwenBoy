@@ -8,3 +8,8 @@
 ## Phase 0, increment 2 — cargo workspace
 - `cargo build -p gb-core`: `Compiling gb-core v0.1.0 (/home/openloop/openloop-projects/qwenboy/gb-core)` / `Finished dev profile [unoptimized + debuginfo] target(s) in 0.04s`.
 - `./verify.sh` after fix: `verify: OK`. Dead end: a zero-byte `lib.rs` fails `cargo fmt --check` (rustfmt wants a trailing newline) — fixed with `printf '\n'`.
+
+## Phase 0, increment 3 — gb-cli member + .gitignore
+- `cargo build --all-targets`: `Compiling gb-cli v0.1.0` / `Finished dev profile ... in 0.09s`; `./verify.sh`: `verify: OK` (exit 0).
+- `cargo run -p gb-cli -q` prints `gb-cli 0.1`; `git check-ignore -v roms/` (dir created then removed): `.gitignore:1:/roms/	roms/` — pattern matches.
+- Dead end: `git add -A` swept ~70 tracked `target/` build artifacts into the commit — repo tracks `target/` since the workspace commit; unstaged and recommitted only intended files. Consider untracking `/target/` in a later increment. No LESSONS.md/HINTS.md in repo.
