@@ -92,6 +92,10 @@ impl Cpu {
                     self.call(target, bus);
                 }
             }
+            // RST n — push return address, jump to fixed vector (op & 0x38)
+            op @ (0xC7 | 0xCF | 0xD7 | 0xDF | 0xE7 | 0xEF | 0xF7 | 0xFF) => {
+                self.call((op & 0x38) as u16, bus);
+            }
             // RET and conditional RET — flags untouched
             0xC9 => self.ret(bus),
             op @ 0xC0..=0xF8 if op & 0x07 == 0 => {
@@ -628,6 +632,37 @@ mod tests {
             cpu.step(&mut bus);
             assert_eq!(cpu.pc, 0x0101, "op {op:#04x} skipped");
             assert_eq!(cpu.sp, 0xFFFE);
+        }
+    }
+
+    #[test]
+    fn rst_ops() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+
+        // (opcode, vector)
+        let cases = [
+            (0xC7u8, 0x0000),
+            (0xCF, 0x0008),
+            (0xD7, 0x0010),
+            (0xDF, 0x0018),
+            (0xE7, 0x0020),
+            (0xEF, 0x0028),
+            (0xF7, 0x0030),
+            (0xFF, 0x0038),
+        ];
+        for (op, vector) in cases {
+            // RST is 1 byte: pushes PC after the opcode (0x0101), jumps to the vector
+            bus.write(0x0100, op);
+            cpu.pc = 0x0100;
+            cpu.sp = 0xFFFE;
+            cpu.af = 0x01B0;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.pc, vector, "op {op:#04x}");
+            assert_eq!(cpu.sp, 0xFFFC);
+            assert_eq!(bus.read(0xFFFD), 0x01, "hi byte at the higher address");
+            assert_eq!(bus.read(0xFFFC), 0x01, "lo byte of 0x0101");
+            assert_eq!(cpu.af, 0x01B0); // flags untouched
         }
     }
 }
