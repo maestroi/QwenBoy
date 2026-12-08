@@ -1,0 +1,62 @@
+# PLAN
+
+Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min): one file, one test, or one script run. Verify hint in parens. Phase order follows GOAL.md: CPU → memory/MBC → timers → PPU → joypad → frontends → audio.
+
+## Phase 0 — Bootstrap + evidence harness (before any emulation code)
+
+- [ ] Install lint components: `rustup component add rustfmt clippy`. (verify: `cargo fmt --version && cargo clippy --version`)
+- [ ] Create cargo workspace: root `Cargo.toml` with `[workspace]` members `gb-core` (lib) and `gb-cli` (bin, `main.rs` prints `gb-cli 0.1`); add `/roms/` to a new `.gitignore`. (verify: `cargo build --all-targets && ./verify.sh`)
+- [ ] `gb-cli` arg stub: parse `--frames N --screenshot PATH <rom>`, print `not implemented` and exit 1. (verify: `cargo run -p gb-cli -- --frames 60 --screenshot /tmp/f.ppm roms/none.gb` exits 1)
+- [ ] `scripts/evidence.sh`: run `gb-cli --frames 240 --screenshot frame.ppm <rom>`, write `evidence.txt` (frame count, distinct-colour count) into `$(git rev-parse --git-dir)/openloop-evidence/`, exit 1 if colours < `evidence.min`, exit 0 with "skipped: no ROM" if the ROM is absent. (verify: `sh scripts/evidence.sh` exits 0 skipped)
+- [ ] Create `evidence.min` containing `1` (ratchet: raise, never lower) and `NOTES.md` with a header. (verify: `./verify.sh` runs the evidence script and passes)
+- [ ] Download Blargg test ROMs (`cpu_instrs`, `instr_timing`, `dmg-acid2` + its reference image) into `roms/` (git-ignored). (verify: `ls roms/` shows the ROMs; `git status` shows none of them)
+
+## Phase 1 — CPU (GOAL step 1)
+
+- [ ] `gb-core/src/bus.rs`: `Bus` trait (`read`/`write` u8 by address) + `RamBus` (8 KB RAM, mirrors 0xA000–0xBFFF, 0xFE00–0xFD00 region stubbed). (verify: unit test read/write/mirror)
+- [ ] `gb-core/src/cpu.rs`: registers PC/SP/AF/BC/DE/HL, flag helpers (z/n/h/c), reset state (PC=0x0100, AF=0x01B0, SP=0xFFFE), `step()` dispatch skeleton with NOP. (verify: unit test reset state)
+- [ ] 8/16-bit loads: `LD r,r'`, `LD r,n`, `LD rr,nn`, `LD (HL),r`, `LD r,(HL)`, `LDH` (`LD (a8),A` / `LD A,(a8)`), flags untouched. (verify: unit tests per group)
+- [ ] Stack + 16-bit: `PUSH`/`POP`, `RET`/`CALL`/`RST` (conditional variants), `INC/DEC rr`, `ADD HL,rr`, `LD SP,HL`, `ADD HL,SP`. (verify: unit tests)
+- [ ] 8-bit ALU: `ADD/ADC/SUB/SBC/AND/OR/XOR/CP`, `INC/DEC r` — full flag behaviour incl. H and C. (verify: unit tests covering every flag transition)
+- [ ] Jumps: `JP`, `JR`, `JP HL`, conditional `JP/JR` — taken/not-taken paths. (verify: unit tests)
+- [ ] CB-prefix opcodes: rotates (`RLCA/RRCA/RLA/RRA`), shifts (`SLA/SRA/SRL/SWAP`), `BIT/RES/SET`. (verify: unit tests per group)
+- [ ] Misc + table check: `DAA/CPL/CCF/SCF/HALT/EI/DI`; exhaustive test that every byte 0x00–0xFF and every 0xCB byte dispatches (illegal opcodes trap with `todo!`). (verify: unit test iterating the opcode table)
+- [ ] Wire CPU to `Bus`: `Cpu::new(bus)`, `run()` loop, HALT stops, serial writes (0xFF01/0xFF02) collected. (verify: unit test — RAM program loops incrementing a byte)
+- [ ] `gb-cli` runs a ROM on `RamBus` for N frames and prints collected serial output. Put `roms/cpu_instrs.gb` in place; run it. (verify: serial prints `Passed`; paste real output into NOTES.md)
+- [ ] Run `roms/instr_timing.gb` the same way. (verify: `Passed`; paste output into NOTES.md)
+
+## Phase 2 — Memory map + cartridge (GOAL step 2)
+
+- [ ] `gb-core/src/cartridge.rs`: parse ROM header (title @0x134, cartridge type @0x147, ROM/RAM sizes, entry point). (verify: unit test with synthetic header bytes)
+- [ ] MBC1 in `cartridge.rs`: RAM enable (0x0000–0x1FFF), ROM bank low bits (0x2000–0x3FFF), RAM/ROM bank high bits (0x4000–0x5FFF), banked read mapping. (verify: unit test switching banks on a fake multi-bank ROM)
+- [ ] Full memory map constants (VRAM 0x8000, cart, IO, HRAM) wired into `Bus` with cartridge attached. (verify: unit test — cart reads via bus return banked bytes)
+
+## Phase 3 — Timers + interrupts (GOAL step 3)
+
+- [ ] `gb-core/src/timer.rs`: DIV tick, TIMA increments on DIV falling edge, TMA reload on overflow, overflow raises IF timer bit. (verify: unit tests for each register)
+- [ ] `gb-core/src/interrupts.rs`: IF/IE, EI delay slot, interrupt dispatch in CPU `run()` (jump to vector, clear IF), halt-wakes-on-interrupt. (verify: unit test — scheduled interrupt runs its handler)
+
+## Phase 4 — PPU (GOAL step 4)
+
+- [ ] `gb-core/src/ppu.rs`: registers, LCDC decode, STAT mode machine (0 VBLANK / 1 pixel / 2 OAM / 3) driven by a dot clock; 160×144 RGB frame buffer. (verify: unit test — mode transitions at scanline boundaries)
+- [ ] Minimal render pass (solid colour from BGP) + `gb-cli --screenshot` writes binary PPM (P6). (verify: run any ROM; `scripts/evidence.sh` now produces `frame.ppm` + `evidence.txt`)
+- [ ] Background: tile fetch (signed/unsigned addressing), tilemap @0x9800, SCX/SCY scroll, LCDC bg enable + BGP palette. (verify: unit test — synthetic tilemap renders expected pixels)
+- [ ] Window: WX/WY, internal window line counter, LCDC window enable. (verify: unit test)
+- [ ] Sprites: OAM scan (≤10/line), 8×8/8×16, X-flip, bg-behind-sprite priority (colour 0), OBP0/OBP1. (verify: unit test with synthetic OAM)
+- [ ] Run `roms/dmg-acid2.gb`; compare final frame to the reference image (pixel-exact or per the ROM's documented tolerance). (verify: paste real diff output into NOTES.md; raise `evidence.min` to the frame's actual distinct-colour count)
+
+## Phase 5 — Joypad (GOAL step 5)
+
+- [ ] Joypad: P1 @0xFF00 select (buttons vs d-pad), key matrix read; `gb-cli` accepts a scripted input file (`frame:key` lines). (verify: unit test select/read; CLI replay drives a test pattern)
+
+## Phase 6 — Frontends (GOAL step 6)
+
+- [ ] Refactor `scripts/evidence.sh` to call `gb-cli --screenshot` (single code path). (verify: `./verify.sh` still passes, evidence files regenerated)
+- [ ] CLI terminal mode `--term`: render frame as ANSI half-block cells, paced at 60 fps with sleep. (verify: run manually on a ROM; frame visible and paced)
+- [ ] Install SDL2 (`sdl2-config` present); new workspace member `gb-sdl`: SDL2 window, blit frame texture, 60 fps pacing loop. (verify: `cargo build -p gb-sdl`; window opens manually)
+- [ ] Download Tobu Tobu Girl (MIT/CC) into `roms/` (git-ignored); boot it in `gb-sdl` and screenshot the title screen. (verify: title screen visible; paste evidence output into NOTES.md; raise `evidence.min`)
+- [ ] Playable: scripted button presses (start/jump) via the CLI input file produce a gameplay frame that differs pixel-wise from the title frame. (verify: paste real evidence output into NOTES.md; raise `evidence.min`)
+
+## Phase 7 — Audio (GOAL step 7, last; accuracy not required)
+
+- [ ] `gb-core/src/apu.rs`: minimal APU — two square channels (freq/length/envelope), volume control, `sample()` returns i16; CPU writes to 0xFF1x/0xFF2x feed it. (verify: unit tests for frequency + envelope math; CLI run stays silent-but-correct)
