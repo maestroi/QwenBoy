@@ -249,3 +249,8 @@
 - Gotcha hit (LESSONS already documented it): `((a << 1) | c) as u16 << 8` parses as generic args — parenthesise the cast LHS: `(((a << 1) | c) as u16) << 8`.
 - Dead ends: none.
 - [qa] QA-PASS — Phase 1 inc 35 (main-table rotates RLCA/RRCA/RLA/RRA), commit 4dccf4b. | `cargo fmt --all && ./verify.sh` → "test result: ok. 39 passed; 0 failed" + "skipped: gb-cli not implemented yet" + "verify: OK", exit 0 — matches NOTES exactly. | `cargo test -p gb-core main_rotates` → "1 passed; 0 failed; 38 filtered out"; `cargo test -p gb-core exhaustive_dispatch` → "1 passed; 0 failed; 38 filtered out" — both match claims. | Code check: 4 literal arms next to 0x27 use math identical to the CB else-branch (RLCA rotate_left/C=bit7, RRCA rotate_right/C=bit0, RLA (a<<1)|c, RRA (a>>1)|(c<<7)); expected_main = 29 traps, rotates dropped; test asserts PC 0x0100→0x0101 (1-byte) and C in/out both ways — behaviour genuinely changed, not vacuous. | `sh scripts/evidence.sh` → "skipped: gb-cli not implemented yet" — ACCEPTANCE milestones 1/2 not met; author claimed none, consistent.
+
+## Phase 1, increment 36 — LD (HL),n (0x36) + LDI/LDD (0x22/0x32/0x2A/0x3A)
+- Evidence: `cargo test -p gb-core ld_hl_n_ldi_ldd` → `test cpu::tests::ld_hl_n_ldi_ldd ... ok` / `1 passed; 0 failed; 39 filtered out`; `cargo test -p gb-core exhaustive_dispatch` → `1 passed; 0 failed`; `cargo fmt --all && ./verify.sh` → `test result: ok. 40 passed; 0 failed` + `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0. Commit 31223ea.
+- 0x36/0x22/0x32/0x2A/0x3A implemented as two or-pattern arms (write-A / read-A) + literal 0x36; direction via `opcode == 0x22/0x2A`, HL wrapping ±1, flags untouched (DMG). `expected_main` drops 5 → 24 traps.
+- Dead ends: none.
