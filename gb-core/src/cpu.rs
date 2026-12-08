@@ -119,6 +119,15 @@ impl Cpu {
                 };
                 self.alu_logic(result, h);
             }
+            // CP A,r (0xB8..0xBF); index 6 = (HL); A unchanged
+            op @ 0xB8..=0xBF => {
+                let operand = if op & 7 == 6 {
+                    bus.read(self.hl)
+                } else {
+                    self.get_r(op & 7)
+                };
+                self.alu_cp(operand);
+            }
             // PUSH rr / POP rr — flags untouched
             0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
             0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
@@ -270,6 +279,15 @@ impl Cpu {
         let z = result == 0;
         self.af =
             (result as u16) << 8 | 0x0040 | (z as u16) << 7 | (h as u16) << 5 | (c as u16) << 4;
+    }
+
+    /// CP A,n: Z = A==n, N set, H/C = borrows; A unchanged (unlike SUB).
+    fn alu_cp(&mut self, n: u8) {
+        let a = (self.af >> 8) as u8;
+        let h = ((a & 0x0F) as u16) < (n & 0x0F) as u16;
+        let c = (a as u16) < n as u16;
+        let z = a == n;
+        self.af = (a as u16) << 8 | 0x0040 | (z as u16) << 7 | (h as u16) << 5 | (c as u16) << 4;
     }
 
     /// AND/OR/XOR A,n: Z = result zero, N and C cleared, H set only for AND.
@@ -911,6 +929,48 @@ mod tests {
             (0xB5, 0x0100, 0x01, 0x0100),   // OR A,L: 1|1
             (0xB6, 0x0000, 0xA5, 0xA500),   // OR A,(HL): memory operand
             (0xB7, 0x0110, 0x00, 0x0100),   // OR A,A: C set cleared
+        ];
+        for (op, af_in, operand, expected) in cases {
+            bus.write(0x0100, op);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.bc = 0;
+            cpu.de = 0;
+            cpu.hl = 0xC000;
+            match op & 7 {
+                0 => cpu.bc = (operand as u16) << 8, // B
+                1 => cpu.bc = operand as u16,        // C
+                2 => cpu.de = (operand as u16) << 8, // D
+                3 => cpu.de = operand as u16,        // E
+                4 => cpu.hl = (operand as u16) << 8, // H
+                5 => cpu.hl = operand as u16,        // L
+                6 => bus.write(0xC000, operand),     // (HL)
+                _ => {}                              // 7 = A, already in af_in
+            }
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "op {op:#04x}");
+            assert_eq!(cpu.pc, 0x0101);
+        }
+    }
+
+    #[test]
+    fn cp_ops() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // (op, af_in [A in high byte], operand, expected af).
+        // CP keeps A: every expected af retains the A byte.
+        // Rows cover each flag both ways: Z set (0xBC/0xBF) and cleared (0xB8);
+        // N always set (inputs start with N clear); H set (0xB9/0xBE) and
+        // cleared-from-set (0xBB); C set (0xB9/0xBA) and cleared-from-set (0xBB/0xBD).
+        let cases = [
+            (0xB8u8, 0x0580, 0x03, 0x0540), // CP A,B: Z cleared, N set, A kept
+            (0xB9, 0x0100, 0x02, 0x0170),   // CP A,C: 1 vs 2 → H, C
+            (0xBA, 0x0000, 0x10, 0x0050),   // CP A,D: 0 vs 0x10 → C only
+            (0xBB, 0x0F30, 0x01, 0x0F40),   // CP A,E: H/C were set → cleared
+            (0xBC, 0x3000, 0x30, 0x30C0),   // CP A,H: 0x30 vs 0x30 → Z
+            (0xBD, 0x0510, 0x05, 0x05C0),   // CP A,L: C was set → cleared, Z
+            (0xBE, 0x8000, 0x01, 0x8060),   // CP A,(HL): 0 vs 1 → H only
+            (0xBF, 0x4200, 0x00, 0x42C0),   // CP A,A: A vs A → Z
         ];
         for (op, af_in, operand, expected) in cases {
             bus.write(0x0100, op);
