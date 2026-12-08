@@ -10,10 +10,29 @@ fn main() {
             _ => rom = Some(arg),
         }
     }
-    if frames.is_none() || screenshot.is_none() || rom.is_none() {
-        eprintln!("usage: gb-cli --frames N --screenshot PATH <rom>");
+    if screenshot.is_some() {
+        // scripts/evidence.sh tolerates only this message; keep skipping until the PPU lands.
+        println!("not implemented");
         std::process::exit(1);
     }
-    println!("not implemented");
-    std::process::exit(1);
+    let (frames, rom) = match (frames, rom) {
+        (Some(f), Some(r)) => (f, r),
+        _ => {
+            eprintln!("usage: gb-cli --frames N <rom>");
+            std::process::exit(1);
+        }
+    };
+    let bytes = match std::fs::read(&rom) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("cannot read {rom}: {e}");
+            std::process::exit(1);
+        }
+    };
+    let mut cpu = gb_core::cpu::Cpu::new(gb_core::bus::RomBus::new(
+        bytes,
+        gb_core::bus::RamBus::new(),
+    ));
+    cpu.run(frames as u64 * 70_224);
+    println!("{}", String::from_utf8_lossy(&cpu.serial));
 }
