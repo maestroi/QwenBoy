@@ -235,3 +235,8 @@
 - `RomBus::new(rom: Vec<u8>, ram: RamBus)`: reads 0x0000–0x7FFF from rom (`get`/`unwrap_or(0xFF)`), writes there dropped (no MBC yet); all else delegates to inner `RamBus`. Next increment: `run(max_steps)` budget, then gb-cli boots a real ROM.
 - Dead ends: none.
 - [qa] QA-PASS — inc 33 (RomBus), commit e6497f3. | ./verify.sh → "test result: ok. 38 passed; 0 failed" + "skipped: gb-cli not implemented yet" + "verify: OK", exit 0 — matches NOTES. | cargo test -p gb-core rom_read_ram_delegation → "1 passed; 0 failed; 37 filtered out" — matches claim; existing 37 stay green (38 total). | Code check: bus.rs RomBus reads 0x0000–0x7FFF via rom.get().unwrap_or(0xFF), drops cart writes, delegates the rest to RamBus — as described; test asserts real behavior (0x0100→0x42, in-range 0x0000, dropped write, RAM r/w at 0xC123) and would fail on RamBus alone — goal met, not vacuous. | sh scripts/evidence.sh → "skipped: gb-cli not implemented yet" — ACCEPTANCE.md milestones 1/2 not met; author claimed none, consistent.
+
+## Phase 1, increment 34 — `run(max_steps)` step budget
+- Evidence: `cargo test -p gb-core` → "test result: ok. 38 passed; 0 failed"; `cargo fmt --all && ./verify.sh` → "test result: ok. 38 passed; 0 failed" + "skipped: gb-cli not implemented yet" + "verify: OK", exit 0.
+- `run()` now takes `max_steps: u64` and loops `for _ in 0..max_steps { if self.halted { break; } self.step(&mut *bus); }`; both test call sites pass `10_000`. A ROM that never HALTs now returns instead of hanging (inc 29 note). Next: gb-cli boots a real ROM with `run(frames * 70_224)`.
+- Dead ends: none — grep confirmed no other `.run(` call sites.

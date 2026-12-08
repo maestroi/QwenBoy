@@ -38,11 +38,14 @@ impl Cpu {
         cpu
     }
 
-    /// Run instructions on the wired bus until HALT stops.
-    pub fn run(&mut self) {
+    /// Run instructions on the wired bus until HALT stops or the step budget is spent.
+    pub fn run(&mut self, max_steps: u64) {
         // take/restore so `step` can borrow the bus without double-borrowing self
         let mut bus = self.bus.take().expect("run() requires Cpu::new(bus)");
-        while !self.halted {
+        for _ in 0..max_steps {
+            if self.halted {
+                break;
+            }
             self.step(&mut *bus);
         }
         self.bus = Some(bus);
@@ -1864,7 +1867,7 @@ mod tests {
             bus.write(addr, byte);
         }
         let mut cpu = Cpu::new(bus);
-        cpu.run();
+        cpu.run(10_000);
         assert!(cpu.halted);
         assert_eq!(cpu.pc, 0x010A); // stopped just past HALT
         assert_eq!(cpu.bc, 0); // B counted down to 0
@@ -1891,7 +1894,7 @@ mod tests {
             bus.write(addr, byte);
         }
         let mut cpu = Cpu::new(bus);
-        cpu.run();
+        cpu.run(10_000);
         assert!(cpu.halted);
         assert_eq!(cpu.serial, vec![0x41, 0x80]);
     }
