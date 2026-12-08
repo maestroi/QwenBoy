@@ -38,3 +38,8 @@
 - `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0.
 - Mirror via one range 0xA000–0xDFFF masked `& 0x1FFF` (0xA000 and 0xC000 are both 8 KB-aligned, so both land on the same cells). Stub region read as 0xFD00–0xFE00 (plan's "0xFE00–0xFD00" is inverted); reads 0xFF, writes dropped.
 - Dead end: clippy `single_match` failed the 2-arm write `match` under `-D warnings` — switched to `if let`.
+
+## Phase 1, increment 2 — CPU registers + flags + reset
+- `cargo test -p gb-core`: `test result: ok. 5 passed; 0 failed` (incl. `cpu::tests::reset_state`, `cpu::tests::flag_helpers`); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0.
+- Reset AF=0x01B0 → lower nibble 0xB0 sets Z/H/C, N clear — first draft of the flag test wrongly asserted "no flags" at reset; fixed before commit.
+- Dead end: none. `HINTS.md` absent; LESSONS.md/TOOLS.md followed (explicit `git add`, trailing newline kept via `cargo fmt --all`).
