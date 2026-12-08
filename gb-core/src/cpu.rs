@@ -152,6 +152,9 @@ impl Cpu {
             }
             // DAA: decimal-adjust A (BCD correction after ADD/ADC/SUB/SBC)
             0x27 => self.daa(),
+            // SCF: C=1; CCF: C toggled. Both clear N/H, preserve Z and A (mask keeps A+Z)
+            0x37 => self.af = (self.af & 0xFF80) | 0x0010,
+            0x3F => self.af = (self.af & 0xFF80) | (if self.flag_c() { 0 } else { 0x0010 }),
             // PUSH rr / POP rr — flags untouched
             0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
             0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
@@ -1654,6 +1657,32 @@ mod tests {
             cpu.af = af_in;
             cpu.step(&mut bus);
             assert_eq!(cpu.af, expected, "DAA af_in={af_in:#06x}");
+            assert_eq!(cpu.pc, 0x0101); // 1-byte opcode
+        }
+    }
+
+    #[test]
+    fn scf_ccf() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // (opcode, af_in, expected_af): SCF sets C, CCF toggles C; both clear
+        // N/H and preserve Z and the A byte (mask 0xFF80 keeps A+Z only).
+        let cases = [
+            (0x37u8, 0x0080u16, 0x0090), // SCF: C set, Z preserved
+            (0x37, 0x0000, 0x0010),      // SCF: Z stays clear, C set
+            (0x37, 0x00F0, 0x0090),      // SCF: N/H cleared, Z preserved, C set
+            (0x37, 0x1280, 0x1290),      // SCF: A byte kept (A=0x12), Z preserved
+            (0x3F, 0x00B0, 0x0080),      // CCF: C 1→0, Z preserved, N/H cleared
+            (0x3F, 0x0080, 0x0090),      // CCF: C 0→1, Z preserved
+            (0x3F, 0x0000, 0x0010),      // CCF: C 0→1, Z stays clear
+            (0x3F, 0x34B0, 0x3480),      // CCF: A kept (A=0x34), C 1→0
+        ];
+        for (opcode, af_in, expected) in cases {
+            bus.write(0x0100, opcode);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "{opcode:#04x} af_in={af_in:#06x}");
             assert_eq!(cpu.pc, 0x0101); // 1-byte opcode
         }
     }
