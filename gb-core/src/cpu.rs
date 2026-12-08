@@ -250,21 +250,29 @@ impl Cpu {
             // C = rotated-out bit; old C rotates in for RLA/RRA
             0x07 => {
                 let a = (self.af >> 8) as u8;
-                self.af = (a.rotate_left(1) as u16) << 8 | ((a >> 7) as u16) << 4;
+                let result = a.rotate_left(1);
+                self.af =
+                    (result as u16) << 8 | ((result == 0) as u16) << 7 | ((a >> 7) as u16) << 4;
             }
             0x0F => {
                 let a = (self.af >> 8) as u8;
-                self.af = (a.rotate_right(1) as u16) << 8 | ((a & 1) as u16) << 4;
+                let result = a.rotate_right(1);
+                self.af =
+                    (result as u16) << 8 | ((result == 0) as u16) << 7 | ((a & 1) as u16) << 4;
             }
             0x17 => {
                 let a = (self.af >> 8) as u8;
                 let c = self.flag_c() as u8;
-                self.af = (((a << 1) | c) as u16) << 8 | ((a >> 7) as u16) << 4;
+                let result = (a << 1) | c;
+                self.af =
+                    (result as u16) << 8 | ((result == 0) as u16) << 7 | ((a >> 7) as u16) << 4;
             }
             0x1F => {
                 let a = (self.af >> 8) as u8;
                 let c = self.flag_c() as u8;
-                self.af = (((a >> 1) | (c << 7)) as u16) << 8 | ((a & 1) as u16) << 4;
+                let result = (a >> 1) | (c << 7);
+                self.af =
+                    (result as u16) << 8 | ((result == 0) as u16) << 7 | ((a & 1) as u16) << 4;
             }
             // HALT: stop until an interrupt (wake-up is Phase 3)
             0x76 => self.halted = true,
@@ -466,7 +474,8 @@ impl Cpu {
                         0x1F => ((a >> 1) | (c << 7), a & 1), // RRA
                         _ => todo!("CB opcode {sub:#04x} not implemented"),
                     };
-                    self.af = (result as u16) << 8 | (carry as u16) << 4;
+                    self.af =
+                        (result as u16) << 8 | ((result == 0) as u16) << 7 | (carry as u16) << 4;
                 }
             }
             _ => todo!("opcode {opcode:#04x} not implemented"),
@@ -1608,17 +1617,17 @@ mod tests {
     fn cb_rotates() {
         let mut bus = TestBus::default();
         let mut cpu = Cpu::reset();
-        // (cb sub-opcode, af_in [A in high byte], expected af). Z/N/H are always
-        // cleared (inputs start with flags set, incl. Z on zero-result rows);
-        // C = bit rotated out. RLA/RRA rows prove old C rotates in.
+        // (cb sub-opcode, af_in [A in high byte], expected af). N/H are always
+        // cleared, Z = (result == 0); C = bit rotated out. RLA/RRA rows prove
+        // old C rotates in.
         let cases = [
             (0x07u8, 0x81F0, 0x0310), // RLCA 0x81 → 0x03, C out 1; Z/N/H cleared
-            (0x07, 0x00B0, 0x0000),   // RLCA 0x00 → 0x00: Z cleared despite zero result
+            (0x07, 0x00B0, 0x0080),   // RLCA 0x00 → 0x00: Z set on zero result
             (0x0F, 0x0100, 0x8010),   // RRCA 0x01 → 0x80, C out 1
-            (0x0F, 0x00B0, 0x0000),   // RRCA 0x00 → 0x00: Z/H/C cleared, no carry
+            (0x0F, 0x00B0, 0x0080),   // RRCA 0x00 → 0x00: Z set, H/C cleared, no carry
             (0x17, 0xC000, 0x8010),   // RLA 0xC0 (C=0) → 0x80, C out 1
             (0x17, 0x0110, 0x0300),   // RLA 0x01 (C=1) → 0x03: old C rotated in, C out 0
-            (0x1F, 0x0100, 0x0010),   // RRA 0x01 → 0x00: Z cleared, C out 1
+            (0x1F, 0x0100, 0x0090),   // RRA 0x01 → 0x00: Z set, C out 1
             (0x1F, 0x0210, 0x8100),   // RRA 0x02 (C=1) → 0x81: old C rotated in, C out 0
         ];
         for (sub, af_in, expected) in cases {
@@ -1643,7 +1652,7 @@ mod tests {
             (0x0F, 0x0100, 0x8010),   // RRCA 0x01 → 0x80, C out 1
             (0x17, 0xC000, 0x8010),   // RLA 0xC0 (C=0) → 0x80, C out 1
             (0x17, 0x0110, 0x0300),   // RLA 0x01 (C=1) → 0x03: old C in, C out 0
-            (0x1F, 0x0100, 0x0010),   // RRA 0x01 → 0x00, C out 1
+            (0x1F, 0x0100, 0x0090),   // RRA 0x01 → 0x00: Z set, C out 1
             (0x1F, 0x0210, 0x8100),   // RRA 0x02 (C=1) → 0x81: old C in, C out 0
         ];
         for (op, af_in, expected) in cases {
