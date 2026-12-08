@@ -8,6 +8,7 @@ pub struct Cpu {
     pub bc: u16,
     pub de: u16,
     pub hl: u16,
+    pub halted: bool,
 }
 
 impl Cpu {
@@ -20,6 +21,7 @@ impl Cpu {
             bc: 0,
             de: 0,
             hl: 0,
+            halted: false,
         }
     }
 
@@ -38,6 +40,9 @@ impl Cpu {
 
     /// Fetch one opcode at PC and dispatch. NOP + register loads so far.
     pub fn step(&mut self, bus: &mut impl Bus) {
+        if self.halted {
+            return;
+        }
         let opcode = bus.read(self.pc);
         self.pc = self.pc.wrapping_add(1);
         match opcode {
@@ -152,6 +157,8 @@ impl Cpu {
             }
             // DAA: decimal-adjust A (BCD correction after ADD/ADC/SUB/SBC)
             0x27 => self.daa(),
+            // HALT: stop until an interrupt (wake-up is Phase 3)
+            0x76 => self.halted = true,
             // SCF: C=1; CCF: C toggled. Both clear N/H, preserve Z and A (mask keeps A+Z)
             0x37 => self.af = (self.af & 0xFF80) | 0x0010,
             0x3F => self.af = (self.af & 0xFF80) | (if self.flag_c() { 0 } else { 0x0010 }),
@@ -1713,5 +1720,22 @@ mod tests {
             assert_eq!(cpu.af, expected, "af_in={af_in:#06x}");
             assert_eq!(cpu.pc, 0x0101); // 1-byte opcode
         }
+    }
+
+    #[test]
+    fn halt() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        assert!(!cpu.halted);
+        bus.write(0x0100, 0x76);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert!(cpu.halted);
+        assert_eq!(cpu.pc, 0x0101); // HALT is 1 byte; PC advanced at fetch
+                                    // Next step() must be a no-op while halted (no interrupt wake-up yet)
+        bus.write(0x0101, 0x00); // would be a NOP if fetched; assert PC never moves
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0101);
+        assert!(cpu.halted);
     }
 }
