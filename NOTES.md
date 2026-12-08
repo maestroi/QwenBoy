@@ -215,3 +215,8 @@
 - `pub serial: Vec<u8>` next to `bus`, `serial: Vec::new()` in `reset()`. Storage only — nothing reads/writes it yet (inc 31 captures writes in the 0xE2 arm, inc 32 tests it).
 - Dead ends: none.
 - [qa] QA-PASS — Phase 1 inc 30 (serial storage field), commit b05f97b. | cargo build -p gb-core → "Finished `dev` profile [unoptimized + debuginfo]" — matches claim. | ./verify.sh → "test result: ok. 36 passed; 0 failed" + "skipped: gb-cli not implemented yet" + "verify: OK", exit 0 — matches NOTES exactly. | git show b05f97b diff: `pub serial: Vec<u8>` at cpu.rs:13 next to bus, `serial: Vec::new()` in reset() — as claimed; grep shows no other reader/writer, so "storage only" is true. | ACCEPTANCE.md milestones 1/2 not met (evidence.sh → "skipped: gb-cli not implemented yet"; no cpu_instrs serial output yet) — author claimed none, consistent. Goal (field exists, compiles, nothing reads/writes) met.
+
+## Phase 1, increment 31 — Capture serial writes in `step()` (0xE2 LDH arm)
+- Evidence: `cargo fmt --all && ./verify.sh` → `test result: ok. 36 passed; 0 failed` + `skipped: gb-cli not implemented yet` + `verify: OK`. Commit 6330044.
+- 0xE2 arm now hoists `let v = self.get_r(7)` / `let addr = 0xFF00 + n as u16` and pushes `v` to `self.serial` when addr is 0xFF01/0xFF02, before `bus.write(addr, v)`. `run()` drives `step()`, so writes are collected during `run()`; no test added yet (inc 32 adds `serial_captured`).
+- Dead ends: none — `bus` is a `&mut dyn Bus` param (not `self.bus`), so `self.serial.push` alongside `bus.write` needs no take/restore dance.
