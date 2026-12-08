@@ -40,6 +40,35 @@ impl Bus for RamBus {
     }
 }
 
+/// ROM + RAM bus: cart reads 0x0000–0x7FFF, everything else delegates to RamBus.
+pub struct RomBus {
+    rom: Vec<u8>,
+    ram: RamBus,
+}
+
+impl RomBus {
+    pub fn new(rom: Vec<u8>, ram: RamBus) -> Self {
+        Self { rom, ram }
+    }
+}
+
+impl Bus for RomBus {
+    fn read(&self, addr: u16) -> u8 {
+        match addr {
+            0x0000..=0x7FFF => self.rom.get(addr as usize).copied().unwrap_or(0xFF),
+            _ => self.ram.read(addr),
+        }
+    }
+
+    fn write(&mut self, addr: u16, val: u8) {
+        match addr {
+            // cart writes dropped (no MBC yet)
+            0x0000..=0x7FFF => {}
+            _ => self.ram.write(addr, val),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +88,19 @@ mod tests {
         assert_eq!(bus.read(0xA100), 0x77); // 0xA000–0xBFFF mirrors RAM
         bus.write(0xBFFF, 0x99);
         assert_eq!(bus.read(0xDFFF), 0x99); // same RAM cell from the other end
+    }
+
+    #[test]
+    fn rom_read_ram_delegation() {
+        let mut rom = vec![0; 0x200];
+        rom[0x0100] = 0x42;
+        let mut bus = RomBus::new(rom, RamBus::new());
+        assert_eq!(bus.read(0x0100), 0x42); // ROM byte at PC entry
+        assert_eq!(bus.read(0x0000), 0x00); // in-range ROM byte
+        bus.write(0x0000, 0xFF); // cart write dropped
+        assert_eq!(bus.read(0x0000), 0x00);
+        bus.write(0xC123, 0x42); // RAM r/w delegates to RamBus
+        assert_eq!(bus.read(0xC123), 0x42);
     }
 
     #[test]
