@@ -213,6 +213,28 @@ impl Cpu {
                     self.hl.wrapping_sub(1)
                 };
             }
+            // LD (BC)/(DE),A and LD A,(BC)/(DE): flags untouched
+            0x02 | 0x12 => {
+                let addr = self.get_rr((opcode >> 4) & 3);
+                let a = (self.af >> 8) as u8;
+                bus.write(addr, a);
+            }
+            0x0A | 0x1A => {
+                let addr = self.get_rr((opcode >> 4) & 3);
+                let v = bus.read(addr);
+                self.set_r(7, v);
+            }
+            // LD (a16),A / LD A,(a16): imm16 into a local first (double borrow)
+            0xEA => {
+                let addr = self.imm16(bus);
+                let a = (self.af >> 8) as u8;
+                bus.write(addr, a);
+            }
+            0xFA => {
+                let addr = self.imm16(bus);
+                let v = bus.read(addr);
+                self.set_r(7, v);
+            }
             // Accumulator rotates RLCA/RRCA/RLA/RRA: Z/N/H cleared,
             // C = rotated-out bit; old C rotates in for RLA/RRA
             0x07 => {
@@ -1642,6 +1664,72 @@ mod tests {
     }
 
     #[test]
+    fn ld_bc_de_a16() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        cpu.pc = 0x0100;
+
+        // LD (BC),A (0x02): A -> [BC], flags untouched
+        cpu.bc = 0xC100;
+        cpu.af = 0x42B0; // A=0x42, Z/H/C set
+        bus.write(0x0100, 0x02);
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xC100), 0x42);
+        assert_eq!(cpu.af, 0x42B0);
+        assert_eq!(cpu.pc, 0x0101);
+
+        // LD (DE),A (0x12)
+        cpu.de = 0xC200;
+        cpu.af = 0x34B0;
+        bus.write(0x0100, 0x12);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xC200), 0x34);
+        assert_eq!(cpu.af, 0x34B0);
+
+        // LD A,(BC) (0x0A): [BC] -> A, flags untouched
+        cpu.bc = 0xC100;
+        bus.write(0xC100, 0x99);
+        cpu.af = 0x00B0;
+        bus.write(0x0100, 0x0A);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x99B0);
+        assert_eq!(cpu.pc, 0x0101);
+
+        // LD A,(DE) (0x1A)
+        cpu.de = 0xC200;
+        bus.write(0xC200, 0x77);
+        cpu.af = 0x00B0;
+        bus.write(0x0100, 0x1A);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x77B0);
+
+        // LD (a16),A (0xEA): imm16 little-endian, 3-byte opcode
+        cpu.af = 0x5AB0;
+        bus.write(0x0100, 0xEA);
+        bus.write(0x0101, 0x00);
+        bus.write(0x0102, 0xC3); // addr = 0xC300
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xC300), 0x5A);
+        assert_eq!(cpu.af, 0x5AB0);
+        assert_eq!(cpu.pc, 0x0103);
+
+        // LD A,(a16) (0xFA)
+        bus.write(0xC300, 0x21);
+        cpu.af = 0x00B0;
+        bus.write(0x0100, 0xFA);
+        bus.write(0x0101, 0x00);
+        bus.write(0x0102, 0xC3);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x21B0);
+        assert_eq!(cpu.pc, 0x0103);
+    }
+
+    #[test]
     fn cb_shifts() {
         let mut bus = TestBus::default();
         let mut cpu = Cpu::reset();
@@ -1954,8 +2042,8 @@ mod tests {
 
         // Main table. 0xCB gets a valid sub (0x07 RLCA) so it executes.
         let expected_main: Vec<u8> = vec![
-            0x02, 0x08, 0x0A, 0x10, 0x12, 0x1A, 0xC6, 0xCE, 0xD3, 0xD6, 0xD9, 0xDB, 0xDD, 0xDE,
-            0xE3, 0xE6, 0xEA, 0xEB, 0xED, 0xEE, 0xF6, 0xFA, 0xFD, 0xFE,
+            0x08, 0x10, 0xC6, 0xCE, 0xD3, 0xD6, 0xD9, 0xDB, 0xDD, 0xDE, 0xE3, 0xE6, 0xEB, 0xED,
+            0xEE, 0xF6, 0xFD, 0xFE,
         ];
         let mut got_main = Vec::new();
         for op in 0x00u8..=0xFF {
