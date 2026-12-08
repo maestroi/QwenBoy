@@ -23,3 +23,7 @@
 - `sh scripts/evidence.sh` → `skipped: no ROM`, exit=0 (no `roms/` yet). `./verify.sh` → `skipped: no ROM` + `verify: OK`, exit=0.
 - Run path untestable until a ROM exists (gb-cli still stubs `not implemented`); PPM colour parser checked standalone on a synthetic P6 file → `4` for 4 distinct pixels.
 - Dead end: none. `evidence.min` absent → script defaults min to 0 (next increment creates it with `1`).
+
+## Phase 0, increment 6 — evidence.min ratchet
+- `evidence.min` created with `1`; NOTES.md header already existed. `./verify.sh` → `skipped: no ROM` + `verify: OK`, exit=0.
+- `sh scripts/evidence.sh` → `skipped: no ROM`, exit=0 (no `roms/` yet, so min=1 not yet exercised).
