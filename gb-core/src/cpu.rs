@@ -50,6 +50,28 @@ impl Cpu {
             // INC/DEC rr / ADD HL,rr — index (op>>4)&3: 0=BC 1=DE 2=HL 3=SP
             0x03 | 0x13 | 0x23 | 0x33 => self.inc_rr((opcode >> 4) & 3),
             0x0B | 0x1B | 0x2B | 0x3B => self.dec_rr((opcode >> 4) & 3),
+            // INC/DEC r; index (op>>3)&7, 6 = (HL); bit 0 = DEC. C untouched.
+            0x04 | 0x05 | 0x0C | 0x0D | 0x14 | 0x15 | 0x1C | 0x1D | 0x24 | 0x25 | 0x2C | 0x2D
+            | 0x34 | 0x35 | 0x3C | 0x3D => {
+                let i = (opcode >> 3) & 7;
+                let dec = opcode & 1 != 0;
+                let v = if i == 6 {
+                    bus.read(self.hl)
+                } else {
+                    self.get_r(i)
+                };
+                let r = if dec {
+                    v.wrapping_sub(1)
+                } else {
+                    v.wrapping_add(1)
+                };
+                if i == 6 {
+                    bus.write(self.hl, r);
+                } else {
+                    self.set_r(i, r);
+                }
+                self.inc_dec_flags(v, r, dec);
+            }
             0x09 | 0x19 | 0x29 | 0x39 => {
                 let v = self.get_rr_sp((opcode >> 4) & 3);
                 self.add_hl(v);
@@ -294,6 +316,14 @@ impl Cpu {
     fn alu_logic(&mut self, result: u8, h: bool) {
         let z = result == 0;
         self.af = (result as u16) << 8 | (z as u16) << 7 | (h as u16) << 5;
+    }
+
+    /// INC/DEC r flags: Z = result zero, N set for DEC, H = half carry (INC,
+    /// v&0xF == 0xF) or borrow (DEC, v&0xF == 0); C untouched.
+    fn inc_dec_flags(&mut self, v: u8, r: u8, dec: bool) {
+        let h = if dec { v & 0x0F == 0 } else { v & 0x0F == 0x0F };
+        self.af =
+            (self.af & 0xFF10) | ((r == 0) as u16) << 7 | ((dec as u16) << 6) | ((h as u16) << 5);
     }
 
     fn push_rr(&mut self, i: u8, bus: &mut impl Bus) {
@@ -991,6 +1021,64 @@ mod tests {
             }
             cpu.step(&mut bus);
             assert_eq!(cpu.af, expected, "op {op:#04x}");
+            assert_eq!(cpu.pc, 0x0101);
+        }
+    }
+
+    #[test]
+    fn inc_dec_r() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // (op, af_in, initial v, expected af, expected register value).
+        // C always preserved from af_in; N: set for DEC (odd op), cleared for
+        // INC; H: carry when v&0xF==0xF (INC), borrow when v&0xF==0 (DEC);
+        // Z: result==0. Rows cover every flag both ways: Z set (0x04/0x05)
+        // and cleared-from-set (0x1C); N set-from-clear (0x05) and
+        // cleared-from-set (0x04); H set (0x04/0x0D) and cleared-from-set
+        // (0x14/0x15); C preserved set (0x04/0x14/0x1D) and preserved clear.
+        let cases = [
+            (0x04u8, 0x0590, 0xFF, 0x05B0, 0x00), // INC B: Z↑ H↑ N↓ C kept
+            (0x0C, 0x0000, 0x07, 0x0000, 0x08),   // INC C: all clear
+            (0x14, 0x0030, 0x01, 0x0010, 0x02),   // INC D: H was set → cleared, C kept
+            (0x1C, 0x0080, 0x05, 0x0000, 0x06),   // INC E: Z was set → cleared
+            (0x24, 0x0000, 0x0F, 0x0020, 0x10),   // INC H: H carry
+            (0x2C, 0x0000, 0x10, 0x0000, 0x11),   // INC L
+            (0x34, 0x0000, 0x0F, 0x0020, 0x10),   // INC (HL)
+            (0x3C, 0x0000, 0x00, 0x0100, 0x01),   // INC A: result into A
+            (0x05, 0x0000, 0x01, 0x00C0, 0x00),   // DEC B: Z↑ N↑, no H (nibble 1, no borrow)
+            (0x0D, 0x0000, 0x10, 0x0060, 0x0F),   // DEC C: N↑ H borrow
+            (0x15, 0x0020, 0x11, 0x0040, 0x10),   // DEC D: H was set → cleared, N↑
+            (0x1D, 0x0010, 0x0F, 0x0050, 0x0E),   // DEC E: C kept, N↑
+            (0x25, 0x0000, 0x20, 0x0060, 0x1F),   // DEC H: H borrow
+            (0x2D, 0x0000, 0x21, 0x0040, 0x20),   // DEC L: no borrow
+            (0x35, 0x0000, 0x30, 0x0060, 0x2F),   // DEC (HL): H borrow
+            (0x3D, 0x4000, 0x40, 0x3F60, 0x3F),   // DEC A: result into A, H borrow
+        ];
+        for (op, af_in, v, expected_af, expected_r) in cases {
+            bus.write(0x0100, op);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.bc = 0;
+            cpu.de = 0;
+            cpu.hl = 0xC000;
+            match (op >> 3) & 7 {
+                0 => cpu.bc = (v as u16) << 8,
+                1 => cpu.bc = v as u16,
+                2 => cpu.de = (v as u16) << 8,
+                3 => cpu.de = v as u16,
+                4 => cpu.hl = (v as u16) << 8,
+                5 => cpu.hl = v as u16,
+                6 => bus.write(0xC000, v),
+                _ => {} // 7 = A, already in af_in
+            }
+            cpu.step(&mut bus);
+            let i = (op >> 3) & 7;
+            if i == 6 {
+                assert_eq!(bus.read(0xC000), expected_r, "op {op:#04x}");
+            } else {
+                assert_eq!(cpu.get_r(i), expected_r, "op {op:#04x}");
+            }
+            assert_eq!(cpu.af, expected_af, "op {op:#04x}");
             assert_eq!(cpu.pc, 0x0101);
         }
     }

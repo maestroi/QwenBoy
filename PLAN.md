@@ -28,7 +28,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] 8-bit ALU arithmetic: `SUB/SBC` — full flag behaviour incl. H and C. (verify: unit tests covering every flag transition)
 - [x] 8-bit ALU logic: `AND/OR/XOR` — full flag behaviour. (verify: unit tests covering every flag transition)
 - [x] 8-bit ALU compare: `CP` — full flag behaviour. (verify: unit tests covering every flag transition)
-- [ ] `INC/DEC r` — full flag behaviour. (verify: unit tests covering every flag transition)
+- [x] `INC/DEC r` — full flag behaviour. (verify: unit tests covering every flag transition)
 - [ ] Jumps: `JP`, `JR`, `JP HL` — taken/not-taken paths. (verify: unit tests)
 - [ ] Conditional `JP`/`JR` — taken/not-taken paths. (verify: unit tests)
 - [ ] CB-prefix rotates: `RLCA/RRCA/RLA/RRA`. (verify: unit tests)
