@@ -47,6 +47,13 @@ impl Cpu {
             0x11 => self.de = self.imm16(bus),
             0x21 => self.hl = self.imm16(bus),
             0x31 => self.sp = self.imm16(bus),
+            // INC/DEC rr / ADD HL,rr — index (op>>4)&3: 0=BC 1=DE 2=HL 3=SP
+            0x03 | 0x13 | 0x23 | 0x33 => self.inc_rr((opcode >> 4) & 3),
+            0x0B | 0x1B | 0x2B | 0x3B => self.dec_rr((opcode >> 4) & 3),
+            0x09 | 0x19 | 0x29 | 0x39 => {
+                let v = self.get_rr_sp((opcode >> 4) & 3);
+                self.add_hl(v);
+            }
             // LD r,n
             0x06 => self.ld_r(0, bus),
             0x0E => self.ld_r(1, bus),
@@ -77,6 +84,8 @@ impl Cpu {
                 let n = self.imm8(bus);
                 self.set_r(7, bus.read(0xFF00 + n as u16));
             }
+            // LD SP,HL — flags untouched
+            0xF9 => self.sp = self.hl,
             // PUSH rr / POP rr — flags untouched
             0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
             0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
@@ -166,6 +175,44 @@ impl Cpu {
             2 => self.hl = v,
             _ => self.af = v,
         }
+    }
+
+    /// Register pair for INC/DEC rr and ADD HL,rr: 0=BC 1=DE 2=HL 3=SP
+    /// (index 3 is SP here, unlike `get_rr` where it is AF).
+    fn get_rr_sp(&self, i: u8) -> u16 {
+        match i {
+            0 => self.bc,
+            1 => self.de,
+            2 => self.hl,
+            _ => self.sp,
+        }
+    }
+
+    fn inc_rr(&mut self, i: u8) {
+        match i {
+            0 => self.bc = self.bc.wrapping_add(1),
+            1 => self.de = self.de.wrapping_add(1),
+            2 => self.hl = self.hl.wrapping_add(1),
+            _ => self.sp = self.sp.wrapping_add(1),
+        }
+    }
+
+    fn dec_rr(&mut self, i: u8) {
+        match i {
+            0 => self.bc = self.bc.wrapping_sub(1),
+            1 => self.de = self.de.wrapping_sub(1),
+            2 => self.hl = self.hl.wrapping_sub(1),
+            _ => self.sp = self.sp.wrapping_sub(1),
+        }
+    }
+
+    /// ADD HL,rr: Z preserved, N cleared; H = carry out of bit 11, C = carry out of bit 15.
+    fn add_hl(&mut self, v: u16) {
+        let sum = self.hl.wrapping_add(v);
+        let h = (self.hl & 0x0FFF) + (v & 0x0FFF) > 0x0FFF;
+        let c = sum < self.hl;
+        self.hl = sum;
+        self.af = (self.af & 0xFF80) | ((h as u16) << 5) | ((c as u16) << 4);
     }
 
     fn push_rr(&mut self, i: u8, bus: &mut impl Bus) {
@@ -664,5 +711,88 @@ mod tests {
             assert_eq!(bus.read(0xFFFC), 0x01, "lo byte of 0x0101");
             assert_eq!(cpu.af, 0x01B0); // flags untouched
         }
+    }
+
+    #[test]
+    fn rr16_ops() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+
+        // INC BC (0x03) — flags untouched
+        bus.write(0x0100, 0x03);
+        cpu.bc = 0x1234;
+        cpu.af = 0x99F0; // distinctive: all four flags set
+        cpu.step(&mut bus);
+        assert_eq!(cpu.bc, 0x1235);
+        assert_eq!(cpu.pc, 0x0101);
+        assert_eq!(cpu.af, 0x99F0);
+
+        // INC SP wrap (0x33): 0xFFFF -> 0x0000
+        bus.write(0x0101, 0x33);
+        cpu.sp = 0xFFFF;
+        cpu.pc = 0x0101;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.sp, 0x0000);
+
+        // DEC DE wrap (0x1B): 0x0000 -> 0xFFFF
+        bus.write(0x0102, 0x1B);
+        cpu.de = 0x0000;
+        cpu.pc = 0x0102;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.de, 0xFFFF);
+        assert_eq!(cpu.af, 0x99F0); // DEC rr touches no flags either
+
+        // INC HL wrap (0x23)
+        bus.write(0x0103, 0x23);
+        cpu.hl = 0xFFFF;
+        cpu.pc = 0x0103;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.hl, 0x0000);
+
+        // ADD HL,BC (0x09): H set (carry out of bit 11), C clear, Z preserved, N cleared
+        bus.write(0x0200, 0x09);
+        cpu.pc = 0x0200;
+        cpu.hl = 0x0FFF;
+        cpu.bc = 0x0001;
+        cpu.af = 0x9980; // A=0x99, Z set only
+        cpu.step(&mut bus);
+        assert_eq!(cpu.hl, 0x1000);
+        assert_eq!(cpu.af, 0x99A0); // Z kept, N cleared, H set, C clear
+
+        // ADD HL,SP (0x39): C set (carry out of bit 15), H clear, Z preserved
+        bus.write(0x0300, 0x39);
+        cpu.pc = 0x0300;
+        cpu.hl = 0x8000;
+        cpu.sp = 0x8000;
+        cpu.af = 0x0080; // Z set only
+        cpu.step(&mut bus);
+        assert_eq!(cpu.hl, 0x0000);
+        assert_eq!(cpu.af, 0x0090); // Z kept, C set; H clear
+
+        // ADD HL,HL (0x29): no carries, Z stays clear
+        bus.write(0x0400, 0x29);
+        cpu.pc = 0x0400;
+        cpu.hl = 0x1234;
+        cpu.af = 0x0000;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.hl, 0x2468);
+        assert_eq!(cpu.af, 0x0000);
+
+        // ADD HL,DE (0x19): H and C both set (0x001 + 0xFFF)
+        bus.write(0x0500, 0x19);
+        cpu.pc = 0x0500;
+        cpu.hl = 0x0001;
+        cpu.de = 0xFFFF;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.hl, 0x0000);
+        assert_eq!(cpu.af & 0x0030, 0x0030); // H and C set, Z still clear
+
+        // LD SP,HL (0xF9) — flags untouched
+        bus.write(0x0600, 0xF9);
+        cpu.pc = 0x0600;
+        cpu.hl = 0xFFFA;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.sp, 0xFFFA);
+        assert_eq!(cpu.af, 0x0030); // C+H from the previous ADD survive
     }
 }
