@@ -3,11 +3,11 @@
 ## Where things live
 - Cargo workspace: root `Cargo.toml`, members `gb-core` (lib) + `gb-cli` (bin); register new modules in `gb-core/src/lib.rs` (`pub mod bus; pub mod cpu;`).
 - `gb-core/src/bus.rs` — `Bus` trait (`read`/`write` u8) + `RamBus`: 8 KB RAM 0xC000–0xDFFF mirrored to 0xA000–0xBFFF via `& 0x1FFF`; outside RAM reads 0xFF, writes dropped.
-- `gb-core/src/cpu.rs` — `Cpu` (pc/sp/af/bc/de/hl), `reset()` (PC=0x0100, AF=0x01B0, SP=0xFFFE), `step(&mut self, bus: &mut impl Bus)` dispatch. Implemented: NOP, LD/LDH, PUSH/POP, CALL/RET/RST + conditionals, INC/DEC rr, ADD HL, ADD/ADC/SUB/SBC/AND/OR/XOR/CP, JP/JR/JP HL; everything else `todo!()`. Helpers: `imm8`/`imm16`, `ld_r`, `get_r`/`set_r`, `get_rr`/`set_rr`, `get_rr_sp`, `inc_rr`/`dec_rr`, `add_hl`, `alu_add`/`alu_sub`/`alu_cp`/`alu_logic`, `push_rr`/`pop_rr`, `call`, `ret`, `cond`, `flag_z`/`flag_n`/`flag_h`/`flag_c`.
+- `gb-core/src/cpu.rs` — `Cpu` (pc/sp/af/bc/de/hl), `reset()` (PC=0x0100, AF=0x01B0, SP=0xFFFE), `step(&mut self, bus: &mut impl Bus)` dispatch. Implemented: NOP, LD rr,nn / LD r,n / LD r,r' / LD (HL),r / LDH, PUSH/POP, CALL/RET/RST + conditionals, INC/DEC rr, ADD HL, ADD/ADC/SUB/SBC/AND/OR/XOR/CP, INC/DEC r (full flags), JP/JR/JP HL + conditional JP/JR, CB rotates (RLCA/RRCA/RLA/RRA); HALT (0x76) and everything else `todo!()`. Helpers: `imm8`/`imm16`, `ld_r`, `get_r`/`set_r`, `get_rr`/`set_rr`, `get_rr_sp`, `inc_rr`/`dec_rr`, `add_hl`, `inc_dec_flags`, `alu_add`/`alu_sub`/`alu_cp`/`alu_logic`, `push_rr`/`pop_rr`, `call`, `ret`, `cond`, `flag_z`/`flag_n`/`flag_h`/`flag_c`.
 - `gb-cli/src/main.rs` — `gb-cli --frames N --screenshot PATH <rom>`; hand-rolled parse (no clap), bad args → usage on stderr, exit 1; prints `not implemented`, exit 1 until emulation lands.
 - `scripts/evidence.sh` — runs the first `roms/*.gb` through gb-cli (240 frames), writes `frame.ppm` + `evidence.txt` under `$(git rev-parse --git-dir)/openloop-evidence/`, fails if colors < `evidence.min` (currently `1`).
 - `roms/` — git-ignored (`/roms/`): Blargg `cpu_instrs`/`instr_timing`, `dmg-acid2` + reference PNG, `tobudx.gb`. Never commit.
-- Docs: `GOAL.md` rules, `PLAN.md` ordered increments, `NOTES.md` append-only per-increment history. `TOOLS.md` is stale (pre-bootstrap: claims no Cargo.toml and missing rustfmt/clippy — both wrong now).
+- Docs: `GOAL.md` rules, `PLAN.md` ordered increments, `NOTES.md` append-only per-increment history, `ACCEPTANCE.md` observable milestones. `TOOLS.md` is stale (pre-bootstrap: claims no Cargo.toml and missing rustfmt/clippy — both wrong now).
 
 ## Commands that work
 - `./verify.sh` — the single gate: build → test → fmt --check → clippy -D warnings → evidence.sh. Run after every change.
@@ -23,7 +23,7 @@
 ## Mistakes and dead ends
 - Never `git add -A`: `target/` is tracked (192 of 210 tracked files); stage files explicitly (`git add gb-core/src/cpu.rs`), `git rm -r --cached target` when convenient.
 - Every `.rs` file must end with a newline or `cargo fmt --check` fails (even an empty file); run `cargo fmt --all` before committing.
-- clippy runs `-D warnings`: a two-arm `match` handling one arm trips `single_match` — use `if let`; or-pattern arms (`0xC5 | 0xD5 | ...`) avoid `match_same_arms`.
+- clippy runs `-D warnings`: a two-arm `match` handling one arm trips `single_match` — use `if let`; or-pattern arms (`0xC5 | 0xD5 | ...`) avoid `match_same_arms`, but a bare literal arm cannot bind the opcode (E0425) — use `opcode` or bind with `op @ (...)`.
 - A is the HIGH byte of `af`: `af as u8` is the flag byte, `(af >> 8) as u8` is A; flag rewrites keep A with mask `af & 0xFF80` (not `0x0080` — drops A). Reset AF=0x01B0 sets Z/H/C — never assert "no flags" at reset.
 - Pair index 3 is AF in `get_rr`/`set_rr` but SP in `get_rr_sp`/`inc_rr`/`dec_rr` — pick the helper that matches.
 - Never double-borrow `self` across a bus read: `self.set_r(i, self.imm8(bus))` and `self.call(self.imm16(bus), bus)` fail to compile — read the operand into a local first (see `ld_r`, `call` in `cpu.rs`).
