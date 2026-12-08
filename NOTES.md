@@ -58,3 +58,8 @@
 - `cargo test -p gb-core` → `test result: ok. 12 passed; 0 failed` (new `ld_hl_r`, `ld_r_hl`, `ldh`); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`.
 - Flags-untouched proven with distinctive AF=0x99F0/0x42F0 kept across every load; one guard `op @ 0x40..=0x7F if op != 0x76` now routes all (HL) src/dst combos (index 6) through bus read/write — HALT still `todo!()`.
 - Dead ends: none new. LDH uses `0xFF00 + n as u16` (a8 unsigned, no wrap concern); TestBus HashMap covers IO addresses fine.
+
+## Phase 1, increment 6 — Stack: PUSH/POP
+- `cargo test -p gb-core` → `test result: ok. 13 passed; 0 failed` (new `cpu::tests::push_pop`); `./verify.sh` → `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0.
+- PUSH rr/POP rr via one or-pattern pair each (`0xC5|0xD5|0xE5|0xF5`, `0xC1|0xD1|0xE1|0xF1`) with index `(opcode>>4)&3` → BC/DE/HL/AF; new `get_rr`/`set_rr` + `push_rr`/`pop_rr` helpers (sp decrements first, hi byte at higher address). POP AF restores the flag byte too (test: AF 0x99F0 survives push/pop). SP wrap covered: push at SP=0x0001 writes 0x0000 then 0xFFFF.
+- Dead ends: none. Or-pattern arms avoid clippy `match_same_arms`; no borrow issues since `get_rr` is immutable and reads happen into locals first.

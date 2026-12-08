@@ -77,6 +77,9 @@ impl Cpu {
                 let n = self.imm8(bus);
                 self.set_r(7, bus.read(0xFF00 + n as u16));
             }
+            // PUSH rr / POP rr — flags untouched
+            0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
+            0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
             _ => todo!("opcode {opcode:#04x} not implemented"),
         }
     }
@@ -121,6 +124,41 @@ impl Cpu {
             5 => self.hl = (self.hl & 0xFF00) | v as u16,
             _ => self.af = (self.af & 0x00FF) | (v as u16) << 8,
         }
+    }
+
+    /// 16-bit register pair: 0=BC 1=DE 2=HL 3=AF.
+    fn get_rr(&self, i: u8) -> u16 {
+        match i {
+            0 => self.bc,
+            1 => self.de,
+            2 => self.hl,
+            _ => self.af,
+        }
+    }
+
+    fn set_rr(&mut self, i: u8, v: u16) {
+        match i {
+            0 => self.bc = v,
+            1 => self.de = v,
+            2 => self.hl = v,
+            _ => self.af = v,
+        }
+    }
+
+    fn push_rr(&mut self, i: u8, bus: &mut impl Bus) {
+        let v = self.get_rr(i);
+        self.sp = self.sp.wrapping_sub(1);
+        bus.write(self.sp, (v >> 8) as u8);
+        self.sp = self.sp.wrapping_sub(1);
+        bus.write(self.sp, v as u8);
+    }
+
+    fn pop_rr(&mut self, i: u8, bus: &mut impl Bus) {
+        let lo = bus.read(self.sp);
+        self.sp = self.sp.wrapping_add(1);
+        let hi = bus.read(self.sp);
+        self.sp = self.sp.wrapping_add(1);
+        self.set_rr(i, u16::from_le_bytes([lo, hi]));
     }
 }
 
@@ -379,5 +417,65 @@ mod tests {
         cpu.pc = 0x0200;
         cpu.step(&mut bus);
         assert_eq!(cpu.af, 0x77F0); // A=0x77, flag byte kept
+    }
+
+    #[test]
+    fn push_pop() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset(); // SP = 0xFFFE
+
+        // PUSH BC (0xC5): high byte at 0xFFFD, low at 0xFFFC
+        bus.write(0x0100, 0xC5);
+        cpu.bc = 0x1234;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.sp, 0xFFFC);
+        assert_eq!(bus.read(0xFFFD), 0x12);
+        assert_eq!(bus.read(0xFFFC), 0x34);
+        assert_eq!(cpu.pc, 0x0101);
+        assert_eq!(cpu.af, 0x01B0); // flags untouched
+
+        // PUSH AF (0xF5) incl. flags; then POP AF (0xF1) restores them
+        bus.write(0x0101, 0xF5);
+        cpu.af = 0x99F0;
+        cpu.pc = 0x0101;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.sp, 0xFFFA);
+        assert_eq!(bus.read(0xFFFB), 0x99);
+        assert_eq!(bus.read(0xFFFA), 0xF0);
+        bus.write(0x0102, 0xF1);
+        cpu.af = 0x0000;
+        cpu.pc = 0x0102;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x99F0); // A and flag byte both restored
+        assert_eq!(cpu.sp, 0xFFFC);
+
+        // POP BC (0xC1)
+        bus.write(0x0103, 0xC1);
+        cpu.pc = 0x0103;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.bc, 0x1234);
+        assert_eq!(cpu.sp, 0xFFFE);
+
+        // PUSH HL / POP DE: HL stays put, DE gets the value
+        bus.write(0x0104, 0xE5);
+        cpu.hl = 0xABCD;
+        cpu.pc = 0x0104;
+        cpu.step(&mut bus);
+        bus.write(0x0105, 0xD1);
+        cpu.pc = 0x0105;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.de, 0xABCD);
+        assert_eq!(cpu.hl, 0xABCD);
+        assert_eq!(cpu.sp, 0xFFFE);
+
+        // SP wrap: push at 0x0001 writes 0x0000 then 0xFFFF, SP ends at 0xFFFF
+        bus.write(0x0106, 0xF5);
+        cpu.sp = 0x0001;
+        cpu.af = 0x4242;
+        cpu.pc = 0x0106;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.sp, 0xFFFF);
+        assert_eq!(bus.read(0x0000), 0x42);
+        assert_eq!(bus.read(0xFFFF), 0x42);
     }
 }

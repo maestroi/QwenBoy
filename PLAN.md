@@ -19,7 +19,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] `gb-core/src/cpu.rs`: `step()` dispatch skeleton with NOP. (verify: unit test — NOP advances PC)
 - [x] Loads: `LD r,r'`, `LD r,n`, `LD rr,nn` — flags untouched. (verify: unit tests per group)
 - [x] Memory/port loads: `LD (HL),r`, `LD r,(HL)`, `LDH` (`LD (a8),A` / `LD A,(a8)`) — flags untouched. (verify: unit tests per group)
-- [ ] Stack: `PUSH`/`POP`. (verify: unit tests)
+- [x] Stack: `PUSH`/`POP`. (verify: unit tests)
 - [ ] Control flow: `RET` including conditional variants. (verify: unit test)
 - [ ] Control flow: `CALL` including conditional variants. (verify: unit test)
 - [ ] Control flow: `RST`. (verify: unit test)
