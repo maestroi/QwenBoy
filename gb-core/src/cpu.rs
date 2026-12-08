@@ -128,8 +128,8 @@ impl Cpu {
                     self.set_r((op >> 3) & 7, v);
                 }
             }
-            // LDH (a8),A / LD A,(a8)
-            0xE2 => {
+            // LDH (a8),A / LD A,(a8) — real DMG encoding (must precede the RET guard: 0xE0/0xF0 & 7 == 0)
+            0xE0 => {
                 let n = self.imm8(bus);
                 let v = self.get_r(7);
                 let addr = 0xFF00 + n as u16;
@@ -139,9 +139,20 @@ impl Cpu {
                 }
                 bus.write(addr, v);
             }
-            0xF2 => {
+            0xF0 => {
                 let n = self.imm8(bus);
                 self.set_r(7, bus.read(0xFF00 + n as u16));
+            }
+            // LDH (C),A / LD A,(C) — port address in BC
+            0xE2 => {
+                let addr = 0xFF00 + self.get_r(1) as u16;
+                let v = self.get_r(7);
+                bus.write(addr, v);
+            }
+            0xF2 => {
+                let addr = 0xFF00 + self.get_r(1) as u16;
+                let v = bus.read(addr);
+                self.set_r(7, v);
             }
             // LD SP,HL — flags untouched
             0xF9 => self.sp = self.hl,
@@ -895,8 +906,8 @@ mod tests {
         let mut cpu = Cpu::reset();
         cpu.af = 0x42F0; // A=0x42, all four flags set (distinctive)
 
-        // LD (0xFF80),A (0xE2 + imm 0x80)
-        bus.write(0x0100, 0xE2);
+        // LD (0xFF80),A (0xE0 + imm 0x80)
+        bus.write(0x0100, 0xE0);
         bus.write(0x0101, 0x80);
         cpu.pc = 0x0100;
         cpu.step(&mut bus);
@@ -904,9 +915,9 @@ mod tests {
         assert_eq!(cpu.pc, 0x0102);
         assert_eq!(cpu.af, 0x42F0); // flags untouched
 
-        // LD A,(0xFF10) (0xF2 + imm 0x10)
+        // LD A,(0xFF10) (0xF0 + imm 0x10)
         bus.write(0xFF10, 0x77);
-        bus.write(0x0200, 0xF2);
+        bus.write(0x0200, 0xF0);
         bus.write(0x0201, 0x10);
         cpu.pc = 0x0200;
         cpu.step(&mut bus);
@@ -995,10 +1006,9 @@ mod tests {
             (0xC8, 0x0080, 0x0000),   // RET Z
             (0xD0, 0x0000, 0x0010),   // RET NC
             (0xD8, 0x0010, 0x0000),   // RET C
-            (0xE0, 0x0000, 0x0040),   // RET PO (N clear)
-            (0xE8, 0x0040, 0x0000),   // RET PE
-            (0xF0, 0x0000, 0x0040),   // RET P (N clear)
-            (0xF8, 0x0040, 0x0000),   // RET M
+            // 0xE0/0xF0 are LDH on DMG (SGB-only RET PO/P not tested)
+            (0xE8, 0x0040, 0x0000), // RET PE
+            (0xF8, 0x0040, 0x0000), // RET M
         ];
         for (op, taken_af, skip_af) in cases {
             // taken: PC gets the stack top (SP at the low byte, as PUSH leaves it)
@@ -2232,11 +2242,11 @@ mod tests {
         let prog = [
             (0x0100, 0x3E),
             (0x0101, 0x41), // LD A,0x41
-            (0x0102, 0xE2),
+            (0x0102, 0xE0),
             (0x0103, 0x01), // LD (0xFF01),A
             (0x0104, 0x3E),
             (0x0105, 0x80), // LD A,0x80
-            (0x0106, 0xE2),
+            (0x0106, 0xE0),
             (0x0107, 0x02), // LD (0xFF02),A
             (0x0108, 0x76), // HALT
         ];

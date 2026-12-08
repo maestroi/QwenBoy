@@ -34,6 +34,6 @@
 - Reviewers reject changes whose tests encode wrong expectations — a green `verify.sh` then locks in the bug (BIT mask 0x0030 and SCF/CCF wiping Z were both rejected).
 - CB reg field is 0=B, 1=C, 2=D, 3=E, 4=H, 5=L, 6=(HL), 7=A — `RES 3,B` is 0x98 not 0x99, `SET 3,B` is 0xD8 not 0xD9 (trap hit twice). BIT/RES/SET need both a bit index `(sub>>3)&7` and a reg index `sub&7`.
 - CB BIT: Z = bit clear, N cleared, H set, C preserved — mask `(af & 0xFF00) | (z<<7) | 0x0020 | (af & 0x0010)`. SCF/CCF/CPL keep Z: mask `af & 0xFF80`, never `af & 0xFF00`; CCF must read OLD C via `flag_c()` before rewriting.
-- The LDH-write arm here is `0xE2` (addr = 0xFF00 + imm8; writes to 0xFF01/0xFF02 are captured into `self.serial`), `0xF2` is the LDH read — serial tests must encode 0xE2.
+- DMG LDH: `0xE0` (addr = 0xFF00 + imm8; writes to 0xFF01/0xFF02 are captured into `self.serial`) and `0xF0` are the read; `0xE2`/`0xF2` use BC as the port address. Serial tests encode 0xE0. `0xE0`/`0xF0` arms must precede the RET guard (`op & 7 == 0`).
 - `todo!()`'s panic payload is `String`, not `&str` — downcast both in tests or every trap looks like an "unexpected panic" (`exhaustive_dispatch`).
 - `scripts/evidence.sh` tolerates gb-cli's `not implemented` only as a stopgap (`shortcut:` comment) — remove that branch when emulation lands.
