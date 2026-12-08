@@ -189,6 +189,30 @@ impl Cpu {
             }
             // DAA: decimal-adjust A (BCD correction after ADD/ADC/SUB/SBC)
             0x27 => self.daa(),
+            // LD (HL),n: imm8 to [HL], flags untouched
+            0x36 => {
+                let n = self.imm8(bus);
+                bus.write(self.hl, n);
+            }
+            // LDI/LDD: A <-> [HL], then HL wraps +/-1; flags untouched (DMG)
+            0x22 | 0x32 => {
+                let a = (self.af >> 8) as u8;
+                bus.write(self.hl, a);
+                self.hl = if opcode == 0x22 {
+                    self.hl.wrapping_add(1)
+                } else {
+                    self.hl.wrapping_sub(1)
+                };
+            }
+            0x2A | 0x3A => {
+                let v = bus.read(self.hl);
+                self.set_r(7, v);
+                self.hl = if opcode == 0x2A {
+                    self.hl.wrapping_add(1)
+                } else {
+                    self.hl.wrapping_sub(1)
+                };
+            }
             // Accumulator rotates RLCA/RRCA/RLA/RRA: Z/N/H cleared,
             // C = rotated-out bit; old C rotates in for RLA/RRA
             0x07 => {
@@ -1547,6 +1571,77 @@ mod tests {
     }
 
     #[test]
+    fn ld_hl_n_ldi_ldd() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // LD (HL),n: imm8 -> [HL], flags untouched, 2-byte opcode
+        cpu.hl = 0xC100;
+        cpu.af = 0x12B0; // A=0x12, Z/H/C set
+        bus.write(0x0100, 0x36);
+        bus.write(0x0101, 0x42);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xC100), 0x42);
+        assert_eq!(cpu.af, 0x12B0);
+        assert_eq!(cpu.pc, 0x0102);
+
+        // LDI write: [HL] <- A, HL 0xFFFF wraps to 0x0000, flags untouched
+        cpu.hl = 0xFFFF;
+        cpu.af = 0x12B0;
+        bus.write(0x0100, 0x22);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xFFFF), 0x12);
+        assert_eq!(cpu.hl, 0x0000);
+        assert_eq!(cpu.af, 0x12B0);
+        assert_eq!(cpu.pc, 0x0101);
+
+        // LDD write: [HL] <- A, HL--
+        cpu.hl = 0xC100;
+        cpu.af = 0x34B0; // A=0x34
+        bus.write(0x0100, 0x32);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xC100), 0x34);
+        assert_eq!(cpu.hl, 0xC0FF);
+        assert_eq!(cpu.af, 0x34B0);
+
+        // LDI read: A <- [HL], HL++, flags untouched
+        cpu.hl = 0xC100;
+        bus.write(0xC100, 0x7E);
+        cpu.af = 0x00B0; // A=0x00, Z/H/C set
+        bus.write(0x0100, 0x2A);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x7EB0); // A <- 0x7E, flags kept
+        assert_eq!(cpu.hl, 0xC101);
+
+        // LDD read: A <- [HL], HL 0x0000 wraps to 0xFFFF
+        cpu.hl = 0x0000;
+        bus.write(0x0000, 0x33);
+        cpu.af = 0x00B0;
+        bus.write(0x0100, 0x3A);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0x33B0);
+        assert_eq!(cpu.hl, 0xFFFF);
+
+        // Round-trip: LDI writes A, LDI reads it back at the same address
+        cpu.hl = 0xC200;
+        cpu.af = 0xAB00;
+        bus.write(0x0100, 0x22);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0xC200), 0xAB);
+        cpu.hl = 0xC200;
+        cpu.af = 0x0000;
+        bus.write(0x0100, 0x2A);
+        cpu.pc = 0x0100;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.af, 0xAB00);
+    }
+
+    #[test]
     fn cb_shifts() {
         let mut bus = TestBus::default();
         let mut cpu = Cpu::reset();
@@ -1859,9 +1954,8 @@ mod tests {
 
         // Main table. 0xCB gets a valid sub (0x07 RLCA) so it executes.
         let expected_main: Vec<u8> = vec![
-            0x02, 0x08, 0x0A, 0x10, 0x12, 0x1A, 0x22, 0x2A, 0x32, 0x36, 0x3A, 0xC6, 0xCE, 0xD3,
-            0xD6, 0xD9, 0xDB, 0xDD, 0xDE, 0xE3, 0xE6, 0xEA, 0xEB, 0xED, 0xEE, 0xF6, 0xFA, 0xFD,
-            0xFE,
+            0x02, 0x08, 0x0A, 0x10, 0x12, 0x1A, 0xC6, 0xCE, 0xD3, 0xD6, 0xD9, 0xDB, 0xDD, 0xDE,
+            0xE3, 0xE6, 0xEA, 0xEB, 0xED, 0xEE, 0xF6, 0xFA, 0xFD, 0xFE,
         ];
         let mut got_main = Vec::new();
         for op in 0x00u8..=0xFF {
