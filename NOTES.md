@@ -13,3 +13,8 @@
 - `cargo build --all-targets`: `Compiling gb-cli v0.1.0` / `Finished dev profile ... in 0.09s`; `./verify.sh`: `verify: OK` (exit 0).
 - `cargo run -p gb-cli -q` prints `gb-cli 0.1`; `git check-ignore -v roms/` (dir created then removed): `.gitignore:1:/roms/	roms/` — pattern matches.
 - Dead end: `git add -A` swept ~70 tracked `target/` build artifacts into the commit — repo tracks `target/` since the workspace commit; unstaged and recommitted only intended files. Consider untracking `/target/` in a later increment. No LESSONS.md/HINTS.md in repo.
+
+## Phase 0, increment 4 — gb-cli arg stub
+- `cargo run -p gb-cli -- --frames 60 --screenshot /tmp/f.ppm roms/none.gb` → prints `not implemented`, exit=1. `./verify.sh`: `verify: OK`.
+- Manual parse loop, no clap dep; missing/invalid args → usage on stderr, exit 1.
+- Dead end: wrote main.rs without trailing newline — `cargo fmt --check` flagged it (same gotcha as increment 2); fixed via `cargo fmt --all`.
