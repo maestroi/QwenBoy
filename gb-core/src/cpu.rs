@@ -189,6 +189,26 @@ impl Cpu {
             }
             // DAA: decimal-adjust A (BCD correction after ADD/ADC/SUB/SBC)
             0x27 => self.daa(),
+            // Accumulator rotates RLCA/RRCA/RLA/RRA: Z/N/H cleared,
+            // C = rotated-out bit; old C rotates in for RLA/RRA
+            0x07 => {
+                let a = (self.af >> 8) as u8;
+                self.af = (a.rotate_left(1) as u16) << 8 | ((a >> 7) as u16) << 4;
+            }
+            0x0F => {
+                let a = (self.af >> 8) as u8;
+                self.af = (a.rotate_right(1) as u16) << 8 | ((a & 1) as u16) << 4;
+            }
+            0x17 => {
+                let a = (self.af >> 8) as u8;
+                let c = self.flag_c() as u8;
+                self.af = (((a << 1) | c) as u16) << 8 | ((a >> 7) as u16) << 4;
+            }
+            0x1F => {
+                let a = (self.af >> 8) as u8;
+                let c = self.flag_c() as u8;
+                self.af = (((a >> 1) | (c << 7)) as u16) << 8 | ((a & 1) as u16) << 4;
+            }
             // HALT: stop until an interrupt (wake-up is Phase 3)
             0x76 => self.halted = true,
             // EI/DI: interrupt-master-enable toggle (delay slot is Phase 3)
@@ -1503,6 +1523,30 @@ mod tests {
     }
 
     #[test]
+    fn main_rotates() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // Main-table RLCA/RRCA/RLA/RRA: same math as CB, 1-byte opcodes.
+        // RLA/RRA rows prove old C rotates in; C = bit rotated out.
+        let cases = [
+            (0x07u8, 0x81F0, 0x0310), // RLCA 0x81 → 0x03, C out 1
+            (0x0F, 0x0100, 0x8010),   // RRCA 0x01 → 0x80, C out 1
+            (0x17, 0xC000, 0x8010),   // RLA 0xC0 (C=0) → 0x80, C out 1
+            (0x17, 0x0110, 0x0300),   // RLA 0x01 (C=1) → 0x03: old C in, C out 0
+            (0x1F, 0x0100, 0x0010),   // RRA 0x01 → 0x00, C out 1
+            (0x1F, 0x0210, 0x8100),   // RRA 0x02 (C=1) → 0x81: old C in, C out 0
+        ];
+        for (op, af_in, expected) in cases {
+            bus.write(0x0100, op);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "main {op:#04x}");
+            assert_eq!(cpu.pc, 0x0101);
+        }
+    }
+
+    #[test]
     fn cb_shifts() {
         let mut bus = TestBus::default();
         let mut cpu = Cpu::reset();
@@ -1815,9 +1859,9 @@ mod tests {
 
         // Main table. 0xCB gets a valid sub (0x07 RLCA) so it executes.
         let expected_main: Vec<u8> = vec![
-            0x02, 0x07, 0x08, 0x0A, 0x0F, 0x10, 0x12, 0x17, 0x1A, 0x1F, 0x22, 0x2A, 0x32, 0x36,
-            0x3A, 0xC6, 0xCE, 0xD3, 0xD6, 0xD9, 0xDB, 0xDD, 0xDE, 0xE3, 0xE6, 0xEA, 0xEB, 0xED,
-            0xEE, 0xF6, 0xFA, 0xFD, 0xFE,
+            0x02, 0x08, 0x0A, 0x10, 0x12, 0x1A, 0x22, 0x2A, 0x32, 0x36, 0x3A, 0xC6, 0xCE, 0xD3,
+            0xD6, 0xD9, 0xDB, 0xDD, 0xDE, 0xE3, 0xE6, 0xEA, 0xEB, 0xED, 0xEE, 0xF6, 0xFA, 0xFD,
+            0xFE,
         ];
         let mut got_main = Vec::new();
         for op in 0x00u8..=0xFF {
