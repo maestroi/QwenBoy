@@ -24,7 +24,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] Control flow: `CALL` including conditional variants. (verify: unit test)
 - [x] Control flow: `RST`. (verify: unit test)
 - [x] 16-bit: `INC/DEC rr`, `ADD HL,rr`, `LD SP,HL`, `ADD HL,SP`. (verify: unit tests)
-- [ ] 8-bit ALU arithmetic: `ADD/ADC` — full flag behaviour incl. H and C. (verify: unit tests covering every flag transition)
+- [x] 8-bit ALU arithmetic: `ADD/ADC` — full flag behaviour incl. H and C. (verify: unit tests covering every flag transition)
 - [ ] 8-bit ALU arithmetic: `SUB/SBC` — full flag behaviour incl. H and C. (verify: unit tests covering every flag transition)
 - [ ] 8-bit ALU logic: `AND/OR/XOR` — full flag behaviour. (verify: unit tests covering every flag transition)
 - [ ] 8-bit ALU compare: `CP` — full flag behaviour. (verify: unit tests covering every flag transition)

@@ -86,6 +86,15 @@ impl Cpu {
             }
             // LD SP,HL — flags untouched
             0xF9 => self.sp = self.hl,
+            // ADD A,r (0x80..0x87) / ADC A,r (0x88..0x8F); index 6 = (HL)
+            op @ 0x80..=0x8F => {
+                let operand = if op & 7 == 6 {
+                    bus.read(self.hl)
+                } else {
+                    self.get_r(op & 7)
+                };
+                self.alu_add(operand, op >= 0x88 && self.flag_c());
+            }
             // PUSH rr / POP rr — flags untouched
             0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
             0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
@@ -213,6 +222,18 @@ impl Cpu {
         let c = sum < self.hl;
         self.hl = sum;
         self.af = (self.af & 0xFF80) | ((h as u16) << 5) | ((c as u16) << 4);
+    }
+
+    /// ADD/ADC A,n: Z = result zero, N cleared, H = carry out of bit 3,
+    /// C = carry out of bit 7 (carry_in included for ADC).
+    fn alu_add(&mut self, n: u8, carry_in: bool) {
+        let a = (self.af >> 8) as u8;
+        let sum = a as u16 + n as u16 + carry_in as u16;
+        let h = (a & 0x0F) as u16 + (n & 0x0F) as u16 + carry_in as u16 > 0x0F;
+        let c = sum > 0xFF;
+        let z = (sum as u8) == 0;
+        let result = sum as u8;
+        self.af = (result as u16) << 8 | (z as u16) << 7 | (h as u16) << 5 | (c as u16) << 4;
     }
 
     fn push_rr(&mut self, i: u8, bus: &mut impl Bus) {
@@ -710,6 +731,56 @@ mod tests {
             assert_eq!(bus.read(0xFFFD), 0x01, "hi byte at the higher address");
             assert_eq!(bus.read(0xFFFC), 0x01, "lo byte of 0x0101");
             assert_eq!(cpu.af, 0x01B0); // flags untouched
+        }
+    }
+
+    #[test]
+    fn add_adc() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // (op, af_in [A in high byte], operand, expected af).
+        // ADD cases start with N set (0x0040) to prove N is cleared; ADC cases
+        // with carry-in start with C set (0x0010).
+        let cases = [
+            // ADD A,r — Z/N/H/C transitions
+            (0x80u8, 0x0140, 0x01, 0x0200), // ADD A,B: 1+1, no carries
+            (0x81, 0xFF40, 0x01, 0x00B0),   // ADD A,C: Z, H (F+1), C (0x100)
+            (0x82, 0x0840, 0x09, 0x1120),   // ADD A,D: H (8+9), C clear
+            (0x83, 0x0F40, 0x01, 0x1020),   // ADD A,E: H (F+1), C clear
+            (0x84, 0x0040, 0x00, 0x0080),   // ADD A,H: Z (0+0)
+            (0x85, 0x8040, 0x80, 0x0090),   // ADD A,L: Z, C (nibbles 0+0, no H)
+            (0x86, 0x0140, 0x02, 0x0300),   // ADD A,(HL): memory operand
+            (0x87, 0x0140, 0x00, 0x0200),   // ADD A,A: A+A
+            // ADC A,r — carry_in joins the sum, H can come from it
+            (0x88, 0x0100, 0x01, 0x0200), // ADC A,B, C clear: same as ADD
+            (0x89, 0x0110, 0x01, 0x0300), // ADC A,C, C set: 1+1+1
+            (0x8A, 0x0810, 0x09, 0x1220), // ADC A,D: H from 8+9+carry-in
+            (0x8B, 0xFF10, 0x00, 0x00B0), // ADC A,E: FF+0+1 → Z, H, C
+            (0x8C, 0x7F00, 0x01, 0x8020), // ADC A,H, C clear: 7F+1, H from F+1
+            (0x8D, 0x0F10, 0x01, 0x1120), // ADC A,L: H from F+1+carry-in
+            (0x8E, 0xFE10, 0x01, 0x00B0), // ADC A,(HL): FE+1+1 → Z, H, C
+            (0x8F, 0x0110, 0x00, 0x0300), // ADC A,A: A+A+1
+        ];
+        for (op, af_in, operand, expected) in cases {
+            bus.write(0x0100, op);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.bc = 0;
+            cpu.de = 0;
+            cpu.hl = 0xC000;
+            match op & 7 {
+                0 => cpu.bc = (operand as u16) << 8, // B
+                1 => cpu.bc = operand as u16,        // C
+                2 => cpu.de = (operand as u16) << 8, // D
+                3 => cpu.de = operand as u16,        // E
+                4 => cpu.hl = (operand as u16) << 8, // H
+                5 => cpu.hl = operand as u16,        // L
+                6 => bus.write(0xC000, operand),     // (HL)
+                _ => {}                              // 7 = A, already in af_in
+            }
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "op {op:#04x}");
+            assert_eq!(cpu.pc, 0x0101);
         }
     }
 
