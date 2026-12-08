@@ -1,7 +1,10 @@
+use crate::timer::Timer;
+
 /// Address bus: byte reads/writes by address.
 pub trait Bus {
     fn read(&self, addr: u16) -> u8;
     fn write(&mut self, addr: u16, val: u8);
+    fn tick(&mut self, _cycles: u32) {}
 }
 
 /// Test bus: 8 KB RAM at 0xC000–0xDFFF, mirrored at 0xA000–0xBFFF.
@@ -44,11 +47,16 @@ impl Bus for RamBus {
 pub struct RomBus {
     rom: Vec<u8>,
     ram: RamBus,
+    timer: Timer,
 }
 
 impl RomBus {
     pub fn new(rom: Vec<u8>, ram: RamBus) -> Self {
-        Self { rom, ram }
+        Self {
+            rom,
+            ram,
+            timer: Timer::default(),
+        }
     }
 }
 
@@ -56,6 +64,7 @@ impl Bus for RomBus {
     fn read(&self, addr: u16) -> u8 {
         match addr {
             0x0000..=0x7FFF => self.rom.get(addr as usize).copied().unwrap_or(0xFF),
+            0xFF04..=0xFF07 => self.timer.read(addr as u8),
             _ => self.ram.read(addr),
         }
     }
@@ -64,8 +73,13 @@ impl Bus for RomBus {
         match addr {
             // cart writes dropped (no MBC yet)
             0x0000..=0x7FFF => {}
+            0xFF04..=0xFF07 => self.timer.write(addr as u8, val),
             _ => self.ram.write(addr, val),
         }
+    }
+
+    fn tick(&mut self, cycles: u32) {
+        self.timer.tick(cycles);
     }
 }
 
@@ -101,6 +115,16 @@ mod tests {
         assert_eq!(bus.read(0x0000), 0x00);
         bus.write(0xC123, 0x42); // RAM r/w delegates to RamBus
         assert_eq!(bus.read(0xC123), 0x42);
+    }
+
+    #[test]
+    fn timer_wired_through_bus() {
+        let mut bus = RomBus::new(vec![], RamBus::new());
+        bus.write(0xFF07, 0x87); // TAC: timer enabled, 256-cycle rate
+        bus.tick(256);
+        assert_eq!(bus.read(0xFF05), 0x01); // TIMA incremented once
+        bus.write(0xFF04, 0x00);
+        assert_eq!(bus.read(0xFF04), 0x00); // DIV write clears DIV
     }
 
     #[test]
