@@ -32,7 +32,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] Jumps: `JP`, `JR`, `JP HL` — taken/not-taken paths. (verify: unit tests)
 - [x] Conditional `JP`/`JR` — taken/not-taken paths. (verify: unit tests)
 - [x] CB-prefix rotates: `RLCA/RRCA/RLA/RRA`. (verify: unit tests)
-- [ ] CB-prefix shifts: `SLA/SRA/SRL/SWAP`. (verify: unit tests)
+- [x] CB-prefix shifts: `SLA/SRA/SRL/SWAP`. (verify: unit tests)
 - [ ] CB-prefix `BIT/RES/SET`. (verify: unit tests)
 - [ ] Misc opcodes: `DAA`. (verify: unit test)
 - [ ] Misc opcodes: `CPL/CCF/SCF/HALT/EI/DI`. (verify: unit test)

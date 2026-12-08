@@ -200,20 +200,50 @@ impl Cpu {
                     self.ret(bus);
                 }
             }
-            // CB prefix: accumulator rotates RLCA/RRCA/RLA/RRA — Z/N/H always
-            // cleared; C = bit rotated out (old C rotates in for RLA/RRA).
+            // CB prefix. Shifts (0x20..=0x3F) act on register r (6 = (HL)):
+            // SLA/SRA/SWAP/SRL — Z = result==0, N/H always cleared, C = shifted-out bit.
+            // Accumulator rotates RLCA/RRCA/RLA/RRA — Z/N/H always cleared;
+            // C = bit rotated out (old C rotates in for RLA/RRA).
             0xCB => {
                 let sub = self.imm8(bus);
-                let a = (self.af >> 8) as u8;
-                let c = self.flag_c() as u8;
-                let (result, carry) = match sub {
-                    0x07 => (a.rotate_left(1), a >> 7),   // RLCA
-                    0x0F => (a.rotate_right(1), a & 1),   // RRCA
-                    0x17 => ((a << 1) | c, a >> 7),       // RLA
-                    0x1F => ((a >> 1) | (c << 7), a & 1), // RRA
-                    _ => todo!("CB opcode {sub:#04x} not implemented"),
-                };
-                self.af = (result as u16) << 8 | (carry as u16) << 4;
+                if (0x20..=0x3F).contains(&sub) {
+                    let idx = sub & 7;
+                    let v = if idx == 6 {
+                        bus.read(self.hl)
+                    } else {
+                        self.get_r(idx)
+                    };
+                    let (result, carry) = match sub & 0x38 {
+                        0x20 => (v << 1, v >> 7),               // SLA
+                        0x28 => ((v >> 1) | (v & 0x80), v & 1), // SRA: sign bit kept
+                        0x30 => (v.rotate_right(4), 0),         // SWAP: no carry
+                        _ => (v >> 1, v & 1),                   // SRL
+                    };
+                    if idx == 6 {
+                        bus.write(self.hl, result);
+                    } else {
+                        self.set_r(idx, result);
+                    }
+                    let z = (result == 0) as u16;
+                    // A byte only changes when r == A; (HL) and other regs keep it.
+                    let a_byte = if idx == 7 {
+                        result
+                    } else {
+                        (self.af >> 8) as u8
+                    };
+                    self.af = (a_byte as u16) << 8 | (z << 7) | ((carry as u16) << 4);
+                } else {
+                    let a = (self.af >> 8) as u8;
+                    let c = self.flag_c() as u8;
+                    let (result, carry) = match sub {
+                        0x07 => (a.rotate_left(1), a >> 7),   // RLCA
+                        0x0F => (a.rotate_right(1), a & 1),   // RRCA
+                        0x17 => ((a << 1) | c, a >> 7),       // RLA
+                        0x1F => ((a >> 1) | (c << 7), a & 1), // RRA
+                        _ => todo!("CB opcode {sub:#04x} not implemented"),
+                    };
+                    self.af = (result as u16) << 8 | (carry as u16) << 4;
+                }
             }
             _ => todo!("opcode {opcode:#04x} not implemented"),
         }
@@ -1350,5 +1380,52 @@ mod tests {
             assert_eq!(cpu.af, expected, "CB {sub:#04x}");
             assert_eq!(cpu.pc, 0x0102);
         }
+    }
+
+    #[test]
+    fn cb_shifts() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // Shifts on A (sub & 7 == 7). Inputs start with flags set so the Z/H
+        // clearing is observable; Z must set on zero results. C = shifted-out bit.
+        let cases = [
+            (0x27u8, 0x81F0, 0x0210), // SLA 0x81 → 0x02, C out 1, Z/N/H cleared
+            (0x27, 0x00F0, 0x0080),   // SLA 0x00 → 0x00: Z set, C clear
+            (0x2F, 0x81F0, 0xC010),   // SRA 0x81 → 0xC0: sign bit kept, C out 1
+            (0x3F, 0x01F0, 0x0090),   // SRL 0x01 → 0x00: Z set, C out 1
+            (0x37, 0x1200, 0x2100),   // SWAP 0x12 → 0x21: nibbles swapped, C clear
+            (0x37, 0x00F0, 0x0080),   // SWAP 0x00 → 0x00: Z set
+        ];
+        for (sub, af_in, expected) in cases {
+            bus.write(0x0100, 0xCB);
+            bus.write(0x0101, sub);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "CB {sub:#04x}");
+            assert_eq!(cpu.pc, 0x0102);
+        }
+
+        // SLA B (0x20): B = 0xC0 → 0x80, C = 1 (bit 7 out); A and other regs untouched
+        bus.write(0x0200, 0xCB);
+        bus.write(0x0201, 0x20);
+        cpu.pc = 0x0200;
+        cpu.bc = 0xC000;
+        cpu.af = 0x5A00;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.bc, 0x8000);
+        assert_eq!(cpu.af, 0x5A10);
+
+        // SLA (HL) (0x26): mem[0x0400] = 0xC0 → 0x80, C = 1; A preserved in af
+        bus.write(0x0300, 0xCB);
+        bus.write(0x0301, 0x26);
+        bus.write(0x0400, 0xC0);
+        cpu.pc = 0x0300;
+        cpu.hl = 0x0400;
+        cpu.af = 0x5AF0;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0x0400), 0x80);
+        assert_eq!(cpu.hl, 0x0400);
+        assert_eq!(cpu.af, 0x5A10); // A byte kept, Z clear, C set
     }
 }
