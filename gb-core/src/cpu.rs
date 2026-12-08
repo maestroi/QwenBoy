@@ -80,6 +80,18 @@ impl Cpu {
             // PUSH rr / POP rr — flags untouched
             0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
             0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
+            // CALL and conditional CALL — guard must precede the RET guard below,
+            // which would otherwise swallow 0xC4/0xCC/0xD4/...
+            0xCD => {
+                let target = self.imm16(bus);
+                self.call(target, bus);
+            }
+            op @ 0xC0..=0xFC if op & 0xC7 == 0xC4 => {
+                if self.cond((op >> 3) & 7) {
+                    let target = self.imm16(bus);
+                    self.call(target, bus);
+                }
+            }
             // RET and conditional RET — flags untouched
             0xC9 => self.ret(bus),
             op @ 0xC0..=0xF8 if op & 0x07 == 0 => {
@@ -175,6 +187,16 @@ impl Cpu {
         let hi = bus.read(self.sp);
         self.sp = self.sp.wrapping_add(1);
         self.pc = u16::from_le_bytes([lo, hi]);
+    }
+
+    /// Push the return address (PC already past opcode + 2 imm bytes) and jump (CALL).
+    fn call(&mut self, target: u16, bus: &mut impl Bus) {
+        let ret = self.pc;
+        self.sp = self.sp.wrapping_sub(1);
+        bus.write(self.sp, (ret >> 8) as u8);
+        self.sp = self.sp.wrapping_sub(1);
+        bus.write(self.sp, ret as u8);
+        self.pc = target;
     }
 
     /// Condition flag test for RET/CALL/JR: index (op>>3)&7 → NZ/Z/NC/C/PO/PE/P/M.
@@ -554,6 +576,58 @@ mod tests {
             cpu.step(&mut bus);
             assert_eq!(cpu.pc, 0x0101, "op {op:#04x} skipped");
             assert_eq!(cpu.sp, 0xFFFE); // unchanged by a skipped RET
+        }
+    }
+
+    #[test]
+    fn call_ops() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+
+        // Unconditional CALL (0xCD) to 0x0300: return addr is PC after the 3-byte instruction
+        bus.write(0x0100, 0xCD);
+        bus.write(0x0101, 0x00);
+        bus.write(0x0102, 0x03);
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0300);
+        assert_eq!(cpu.sp, 0xFFFC);
+        assert_eq!(bus.read(0xFFFD), 0x01); // hi byte of 0x0103 at the higher address
+        assert_eq!(bus.read(0xFFFC), 0x03);
+        assert_eq!(cpu.af, 0x01B0); // flags untouched
+
+        // Conditional variants: (opcode, af that takes it, af that skips it)
+        let cases = [
+            (0xC4u8, 0x0000, 0x0080), // CALL NZ
+            (0xCC, 0x0080, 0x0000),   // CALL Z
+            (0xD4, 0x0000, 0x0010),   // CALL NC
+            (0xDC, 0x0010, 0x0000),   // CALL C
+            (0xE4, 0x0000, 0x0040),   // CALL PO (N clear)
+            (0xEC, 0x0040, 0x0000),   // CALL PE
+            (0xF4, 0x0000, 0x0040),   // CALL P (N clear)
+            (0xFC, 0x0040, 0x0000),   // CALL M
+        ];
+        for (op, taken_af, skip_af) in cases {
+            bus.write(0x0100, op);
+            bus.write(0x0101, 0x00);
+            bus.write(0x0102, 0x04);
+
+            // taken: PC = target, return addr 0x0103 pushed, SP decremented by 2
+            cpu.pc = 0x0100;
+            cpu.sp = 0xFFFE;
+            cpu.af = taken_af;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.pc, 0x0400, "op {op:#04x} taken");
+            assert_eq!(cpu.sp, 0xFFFC);
+            assert_eq!(bus.read(0xFFFD), 0x01);
+            assert_eq!(bus.read(0xFFFC), 0x03);
+
+            // skipped: PC advances past the opcode only, SP untouched, imm not consumed
+            cpu.pc = 0x0100;
+            cpu.sp = 0xFFFE;
+            cpu.af = skip_af;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.pc, 0x0101, "op {op:#04x} skipped");
+            assert_eq!(cpu.sp, 0xFFFE);
         }
     }
 }
