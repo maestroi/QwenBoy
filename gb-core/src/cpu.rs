@@ -258,6 +258,21 @@ impl Cpu {
                             self.af = (result as u16) << 8 | (self.af & 0x00FF);
                         }
                     }
+                } else if (0xC0..=0xFF).contains(&sub) {
+                    // SET b,r: set bit b of r/(HL); flags untouched.
+                    let bit = (sub >> 3) & 7;
+                    let idx = sub & 7;
+                    if idx == 6 {
+                        let result = bus.read(self.hl) | (1u8 << bit);
+                        bus.write(self.hl, result);
+                    } else {
+                        let result = self.get_r(idx) | (1u8 << bit);
+                        self.set_r(idx, result);
+                        // A byte changes when r == A; flag bits must survive.
+                        if idx == 7 {
+                            self.af = (result as u16) << 8 | (self.af & 0x00FF);
+                        }
+                    }
                 } else {
                     let a = (self.af >> 8) as u8;
                     let c = self.flag_c() as u8;
@@ -1540,6 +1555,49 @@ mod tests {
         cpu.af = 0x5AF0;
         cpu.step(&mut bus);
         assert_eq!(bus.read(0x0400), 0x10);
+        assert_eq!(cpu.af, 0x5AF0);
+    }
+
+    #[test]
+    fn cb_set() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        // SET b,r: set bit b of r/(HL); flags untouched. Inputs start with
+        // flags set (incl. C) so "untouched" is observable; A byte changes only for r == A.
+        let cases = [
+            (0xFFu8, 0x8050, 0x8050), // SET 7,A: bit7 already set → 0x80, flags kept
+            (0xFF, 0x0010, 0x8010),   // SET 7,A: 0x00 → 0x80, flags kept
+            (0xC7, 0x0110, 0x0110),   // SET 0,A: 0x01 → 0x01, C kept set
+        ];
+        for (sub, af_in, expected) in cases {
+            bus.write(0x0100, 0xCB);
+            bus.write(0x0101, sub);
+            cpu.pc = 0x0100;
+            cpu.af = af_in;
+            cpu.step(&mut bus);
+            assert_eq!(cpu.af, expected, "CB {sub:#04x}");
+            assert_eq!(cpu.pc, 0x0102);
+        }
+
+        // SET 3,B (0xD8): B=0x07 bit3 clear → 0x0F; af fully untouched
+        bus.write(0x0200, 0xCB);
+        bus.write(0x0201, 0xD8);
+        cpu.pc = 0x0200;
+        cpu.bc = 0x0700;
+        cpu.af = 0x5A00;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.bc, 0x0F00);
+        assert_eq!(cpu.af, 0x5A00);
+
+        // SET 5,(HL) (0xEE): mem[0x0400]=0x10 bit5 clear → 0x30; af untouched
+        bus.write(0x0300, 0xCB);
+        bus.write(0x0301, 0xEE);
+        bus.write(0x0400, 0x10);
+        cpu.pc = 0x0300;
+        cpu.hl = 0x0400;
+        cpu.af = 0x5AF0;
+        cpu.step(&mut bus);
+        assert_eq!(bus.read(0x0400), 0x30);
         assert_eq!(cpu.af, 0x5AF0);
     }
 }
