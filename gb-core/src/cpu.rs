@@ -169,6 +169,16 @@ impl Cpu {
             op @ (0xC7 | 0xCF | 0xD7 | 0xDF | 0xE7 | 0xEF | 0xF7 | 0xFF) => {
                 self.call((op & 0x38) as u16, bus);
             }
+            // Unconditional jumps: JP nn / JR e8 / JP HL — flags untouched
+            0xC3 => {
+                let target = self.imm16(bus);
+                self.pc = target;
+            }
+            0x18 => {
+                let e = self.imm8(bus) as i8;
+                self.pc = self.pc.wrapping_add(e as u16);
+            }
+            0xE9 => self.pc = self.hl,
             // RET and conditional RET — flags untouched
             0xC9 => self.ret(bus),
             op @ 0xC0..=0xF8 if op & 0x07 == 0 => {
@@ -822,6 +832,51 @@ mod tests {
             assert_eq!(bus.read(0xFFFC), 0x01, "lo byte of 0x0101");
             assert_eq!(cpu.af, 0x01B0); // flags untouched
         }
+    }
+
+    #[test]
+    fn jump_ops() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        cpu.af = 0x99F0; // distinctive: all four flags set; jumps must not touch them
+
+        // JP nn (0xC3) to 0x0300
+        bus.write(0x0100, 0xC3);
+        bus.write(0x0101, 0x00);
+        bus.write(0x0102, 0x03);
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0300);
+        assert_eq!(cpu.af, 0x99F0);
+
+        // JR e8 forward (0x18): target = PC after opcode+imm (0x0202) + 5
+        bus.write(0x0200, 0x18);
+        bus.write(0x0201, 0x05);
+        cpu.pc = 0x0200;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0207);
+
+        // JR e8 backward: 0x0302 + (-2) = 0x0300
+        bus.write(0x0300, 0x18);
+        bus.write(0x0301, 0xFE);
+        cpu.pc = 0x0300;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0300);
+
+        // JR wraps through zero: opcode at 0xFFFF, imm at 0x0000, PC after = 0x0001, +2
+        bus.write(0xFFFF, 0x18);
+        bus.write(0x0000, 0x02);
+        cpu.pc = 0xFFFF;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x0003);
+        assert_eq!(cpu.af, 0x99F0); // still untouched after four jumps
+
+        // JP HL (0xE9)
+        bus.write(0x0400, 0xE9);
+        cpu.pc = 0x0400;
+        cpu.hl = 0x1234;
+        cpu.step(&mut bus);
+        assert_eq!(cpu.pc, 0x1234);
+        assert_eq!(cpu.af, 0x99F0);
     }
 
     #[test]
