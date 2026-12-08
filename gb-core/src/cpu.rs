@@ -46,7 +46,8 @@ impl Cpu {
             if self.halted {
                 break;
             }
-            self.step(&mut *bus);
+            let cycles = self.step(&mut *bus);
+            bus.tick(cycles);
         }
         self.bus = Some(bus);
     }
@@ -64,23 +65,41 @@ impl Cpu {
         self.af & 0x10 != 0
     }
 
-    /// Fetch one opcode at PC and dispatch. NOP + register loads so far.
-    pub fn step(&mut self, bus: &mut dyn Bus) {
+    /// Fetch one opcode at PC, dispatch, and return the DMG cycle count.
+    pub fn step(&mut self, bus: &mut dyn Bus) -> u32 {
         if self.halted {
-            return;
+            return 0;
         }
         let opcode = bus.read(self.pc);
         self.pc = self.pc.wrapping_add(1);
         match opcode {
-            0x00 => {} // NOP
+            0x00 => 4, // NOP
             // LD rr,nn
-            0x01 => self.bc = self.imm16(bus),
-            0x11 => self.de = self.imm16(bus),
-            0x21 => self.hl = self.imm16(bus),
-            0x31 => self.sp = self.imm16(bus),
+            0x01 => {
+                self.bc = self.imm16(bus);
+                12
+            }
+            0x11 => {
+                self.de = self.imm16(bus);
+                12
+            }
+            0x21 => {
+                self.hl = self.imm16(bus);
+                12
+            }
+            0x31 => {
+                self.sp = self.imm16(bus);
+                12
+            }
             // INC/DEC rr / ADD HL,rr — index (op>>4)&3: 0=BC 1=DE 2=HL 3=SP
-            0x03 | 0x13 | 0x23 | 0x33 => self.inc_rr((opcode >> 4) & 3),
-            0x0B | 0x1B | 0x2B | 0x3B => self.dec_rr((opcode >> 4) & 3),
+            0x03 | 0x13 | 0x23 | 0x33 => {
+                self.inc_rr((opcode >> 4) & 3);
+                8
+            }
+            0x0B | 0x1B | 0x2B | 0x3B => {
+                self.dec_rr((opcode >> 4) & 3);
+                8
+            }
             // INC/DEC r; index (op>>3)&7, 6 = (HL); bit 0 = DEC. C untouched.
             0x04 | 0x05 | 0x0C | 0x0D | 0x14 | 0x15 | 0x1C | 0x1D | 0x24 | 0x25 | 0x2C | 0x2D
             | 0x34 | 0x35 | 0x3C | 0x3D => {
@@ -102,19 +121,46 @@ impl Cpu {
                     self.set_r(i, r);
                 }
                 self.inc_dec_flags(v, r, dec);
+                if i == 6 {
+                    8
+                } else {
+                    4
+                }
             }
             0x09 | 0x19 | 0x29 | 0x39 => {
                 let v = self.get_rr_sp((opcode >> 4) & 3);
                 self.add_hl(v);
+                8
             }
             // LD r,n
-            0x06 => self.ld_r(0, bus),
-            0x0E => self.ld_r(1, bus),
-            0x16 => self.ld_r(2, bus),
-            0x1E => self.ld_r(3, bus),
-            0x26 => self.ld_r(4, bus),
-            0x2E => self.ld_r(5, bus),
-            0x3E => self.ld_r(7, bus),
+            0x06 => {
+                self.ld_r(0, bus);
+                8
+            }
+            0x0E => {
+                self.ld_r(1, bus);
+                8
+            }
+            0x16 => {
+                self.ld_r(2, bus);
+                8
+            }
+            0x1E => {
+                self.ld_r(3, bus);
+                8
+            }
+            0x26 => {
+                self.ld_r(4, bus);
+                8
+            }
+            0x2E => {
+                self.ld_r(5, bus);
+                8
+            }
+            0x3E => {
+                self.ld_r(7, bus);
+                8
+            }
             // LD r,r' / LD r,(HL) / LD (HL),r — HALT (0x76) lands in a later increment
             op @ 0x40..=0x7F if op != 0x76 => {
                 let v = if op & 0x07 == 6 {
@@ -127,6 +173,11 @@ impl Cpu {
                 } else {
                     self.set_r((op >> 3) & 7, v);
                 }
+                if (op & 0x07 == 6) || ((op >> 3) & 7 == 6) {
+                    8
+                } else {
+                    4
+                }
             }
             // LDH (a8),A / LD A,(a8) — real DMG encoding (must precede the RET guard: 0xE0/0xF0 & 7 == 0)
             0xE0 => {
@@ -138,24 +189,31 @@ impl Cpu {
                     self.serial.push(v);
                 }
                 bus.write(addr, v);
+                8
             }
             0xF0 => {
                 let n = self.imm8(bus);
                 self.set_r(7, bus.read(0xFF00 + n as u16));
+                8
             }
             // LDH (C),A / LD A,(C) — port address in BC
             0xE2 => {
                 let addr = 0xFF00 + self.get_r(1) as u16;
                 let v = self.get_r(7);
                 bus.write(addr, v);
+                8
             }
             0xF2 => {
                 let addr = 0xFF00 + self.get_r(1) as u16;
                 let v = bus.read(addr);
                 self.set_r(7, v);
+                8
             }
             // LD SP,HL — flags untouched
-            0xF9 => self.sp = self.hl,
+            0xF9 => {
+                self.sp = self.hl;
+                8
+            }
             // ADD A,r (0x80..0x87) / ADC A,r (0x88..0x8F); index 6 = (HL)
             op @ 0x80..=0x8F => {
                 let operand = if op & 7 == 6 {
@@ -164,6 +222,11 @@ impl Cpu {
                     self.get_r(op & 7)
                 };
                 self.alu_add(operand, op >= 0x88 && self.flag_c());
+                if op & 7 == 6 {
+                    8
+                } else {
+                    4
+                }
             }
             // SUB A,r (0x90..0x97) / SBC A,r (0x98..0x9F); index 6 = (HL)
             op @ 0x90..=0x9F => {
@@ -173,6 +236,11 @@ impl Cpu {
                     self.get_r(op & 7)
                 };
                 self.alu_sub(operand, op >= 0x98 && self.flag_c());
+                if op & 7 == 6 {
+                    8
+                } else {
+                    4
+                }
             }
             // AND A,r (0xA0..0xA7) / XOR A,r (0xA8..0xAF) / OR A,r (0xB0..0xB7); index 6 = (HL)
             op @ 0xA0..=0xB7 => {
@@ -188,6 +256,11 @@ impl Cpu {
                     _ => (a | operand, false),                 // OR
                 };
                 self.alu_logic(result, h);
+                if op & 7 == 6 {
+                    8
+                } else {
+                    4
+                }
             }
             // CP A,r (0xB8..0xBF); index 6 = (HL); A unchanged
             op @ 0xB8..=0xBF => {
@@ -197,13 +270,22 @@ impl Cpu {
                     self.get_r(op & 7)
                 };
                 self.alu_cp(operand);
+                if op & 7 == 6 {
+                    8
+                } else {
+                    4
+                }
             }
             // DAA: decimal-adjust A (BCD correction after ADD/ADC/SUB/SBC)
-            0x27 => self.daa(),
+            0x27 => {
+                self.daa();
+                4
+            }
             // LD (HL),n: imm8 to [HL], flags untouched
             0x36 => {
                 let n = self.imm8(bus);
                 bus.write(self.hl, n);
+                12
             }
             // LDI/LDD: A <-> [HL], then HL wraps +/-1; flags untouched (DMG)
             0x22 | 0x32 => {
@@ -214,6 +296,7 @@ impl Cpu {
                 } else {
                     self.hl.wrapping_sub(1)
                 };
+                8
             }
             0x2A | 0x3A => {
                 let v = bus.read(self.hl);
@@ -223,28 +306,33 @@ impl Cpu {
                 } else {
                     self.hl.wrapping_sub(1)
                 };
+                8
             }
             // LD (BC)/(DE),A and LD A,(BC)/(DE): flags untouched
             0x02 | 0x12 => {
                 let addr = self.get_rr((opcode >> 4) & 3);
                 let a = (self.af >> 8) as u8;
                 bus.write(addr, a);
+                8
             }
             0x0A | 0x1A => {
                 let addr = self.get_rr((opcode >> 4) & 3);
                 let v = bus.read(addr);
                 self.set_r(7, v);
+                8
             }
             // LD (a16),A / LD A,(a16): imm16 into a local first (double borrow)
             0xEA => {
                 let addr = self.imm16(bus);
                 let a = (self.af >> 8) as u8;
                 bus.write(addr, a);
+                16
             }
             0xFA => {
                 let addr = self.imm16(bus);
                 let v = bus.read(addr);
                 self.set_r(7, v);
+                16
             }
             // Accumulator rotates RLCA/RRCA/RLA/RRA: Z/N/H cleared,
             // C = rotated-out bit; old C rotates in for RLA/RRA
@@ -253,12 +341,14 @@ impl Cpu {
                 let result = a.rotate_left(1);
                 self.af =
                     (result as u16) << 8 | ((result == 0) as u16) << 7 | ((a >> 7) as u16) << 4;
+                4
             }
             0x0F => {
                 let a = (self.af >> 8) as u8;
                 let result = a.rotate_right(1);
                 self.af =
                     (result as u16) << 8 | ((result == 0) as u16) << 7 | ((a & 1) as u16) << 4;
+                4
             }
             0x17 => {
                 let a = (self.af >> 8) as u8;
@@ -266,6 +356,7 @@ impl Cpu {
                 let result = (a << 1) | c;
                 self.af =
                     (result as u16) << 8 | ((result == 0) as u16) << 7 | ((a >> 7) as u16) << 4;
+                4
             }
             0x1F => {
                 let a = (self.af >> 8) as u8;
@@ -273,34 +364,61 @@ impl Cpu {
                 let result = (a >> 1) | (c << 7);
                 self.af =
                     (result as u16) << 8 | ((result == 0) as u16) << 7 | ((a & 1) as u16) << 4;
+                4
             }
             // HALT: stop until an interrupt (wake-up is Phase 3)
-            0x76 => self.halted = true,
+            0x76 => {
+                self.halted = true;
+                4
+            }
             // EI/DI: interrupt-master-enable toggle (delay slot is Phase 3)
-            0xFB => self.ime = true,
-            0xF3 => self.ime = false,
+            0xFB => {
+                self.ime = true;
+                4
+            }
+            0xF3 => {
+                self.ime = false;
+                4
+            }
             // SCF: C=1; CCF: C toggled. Both clear N/H, preserve Z and A (mask keeps A+Z)
-            0x37 => self.af = (self.af & 0xFF80) | 0x0010,
-            0x3F => self.af = (self.af & 0xFF80) | (if self.flag_c() { 0 } else { 0x0010 }),
+            0x37 => {
+                self.af = (self.af & 0xFF80) | 0x0010;
+                4
+            }
+            0x3F => {
+                self.af = (self.af & 0xFF80) | (if self.flag_c() { 0 } else { 0x0010 });
+                4
+            }
             // CPL: A = !A; Z = result==0, H set, N cleared, C preserved
             0x2F => {
                 let a = !((self.af >> 8) as u8);
                 self.af = ((a as u16) << 8) | ((a == 0) as u16) << 7 | 0x0020 | (self.af & 0x0010);
+                4
             }
             // PUSH rr / POP rr — flags untouched
-            0xC5 | 0xD5 | 0xE5 | 0xF5 => self.push_rr((opcode >> 4) & 3, bus),
-            0xC1 | 0xD1 | 0xE1 | 0xF1 => self.pop_rr((opcode >> 4) & 3, bus),
+            0xC5 | 0xD5 | 0xE5 | 0xF5 => {
+                self.push_rr((opcode >> 4) & 3, bus);
+                16
+            }
+            0xC1 | 0xD1 | 0xE1 | 0xF1 => {
+                self.pop_rr((opcode >> 4) & 3, bus);
+                12
+            }
             // CALL and conditional CALL — guard must precede the RET guard below,
             // which would otherwise swallow 0xC4/0xCC/0xD4/...
             0xCD => {
                 let target = self.imm16(bus);
                 self.call(target, bus);
+                24
             }
             op @ 0xC0..=0xFC if op & 0xC7 == 0xC4 => {
                 // imm16 is consumed even when not taken: skip the full 3 bytes
                 let target = self.imm16(bus);
                 if self.cond((op >> 3) & 7) {
                     self.call(target, bus);
+                    24
+                } else {
+                    12
                 }
             }
             // Immediate ALU: ADD/ADC/SUB/SBC/AND/XOR/OR/CP A,n. Mask is disjoint
@@ -328,39 +446,58 @@ impl Cpu {
                         }
                     }
                 }
+                8
             }
             // RST n — push return address, jump to fixed vector (op & 0x38)
             op @ (0xC7 | 0xCF | 0xD7 | 0xDF | 0xE7 | 0xEF | 0xF7 | 0xFF) => {
                 self.call((op & 0x38) as u16, bus);
+                16
             }
             // Unconditional jumps: JP nn / JR e8 / JP HL — flags untouched
             0xC3 => {
                 let target = self.imm16(bus);
                 self.pc = target;
+                16
             }
             0x18 => {
                 let e = self.imm8(bus) as i8;
                 self.pc = self.pc.wrapping_add(e as u16);
+                8
             }
-            0xE9 => self.pc = self.hl,
+            0xE9 => {
+                self.pc = self.hl;
+                4
+            }
             // Conditional jumps: JP cc,nn / JR cc,e8 — imm consumed even when not taken
             0xC2 | 0xCA | 0xD2 | 0xDA => {
                 let target = self.imm16(bus);
                 if self.cond((opcode >> 3) & 3) {
                     self.pc = target;
+                    16
+                } else {
+                    12
                 }
             }
             0x20 | 0x28 | 0x30 | 0x38 => {
                 let e = self.imm8(bus) as i8;
                 if self.cond((opcode >> 3) & 3) {
                     self.pc = self.pc.wrapping_add(e as u16);
+                    12
+                } else {
+                    8
                 }
             }
             // RET and conditional RET — flags untouched
-            0xC9 => self.ret(bus),
+            0xC9 => {
+                self.ret(bus);
+                16
+            }
             op @ 0xC0..=0xF8 if op & 0x07 == 0 => {
                 if self.cond((op >> 3) & 7) {
                     self.ret(bus);
+                    16
+                } else {
+                    8
                 }
             }
             // CB prefix. Shifts (0x20..=0x3F) act on register r (6 = (HL)):
@@ -476,6 +613,11 @@ impl Cpu {
                     };
                     self.af =
                         (result as u16) << 8 | ((result == 0) as u16) << 7 | (carry as u16) << 4;
+                }
+                if sub & 7 == 6 {
+                    12
+                } else {
+                    8
                 }
             }
             _ => todo!("opcode {opcode:#04x} not implemented"),
