@@ -1,23 +1,23 @@
 use sdl2::event::Event;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(rom) = std::env::args().nth(1) else {
+        eprintln!("usage: gb-sdl <rom>");
+        std::process::exit(1);
+    };
+    let bytes = std::fs::read(&rom)?;
+    let mut cpu = gb_core::cpu::Cpu::new(gb_core::bus::RomBus::new(
+        bytes,
+        gb_core::bus::RamBus::new(),
+    ));
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
     let window = video.window("qwenboy", 640, 480).build()?;
     let target = sdl2::rect::Rect::new(0, 0, 640, 480);
     let mut canvas = window.into_canvas().build()?;
-    // PPU is not bus-wired yet (PLAN inc 99): frame is the solid BGP colour, same source as gb-cli --screenshot.
-    let mut ppu = gb_core::ppu::Ppu::default();
-    ppu.render_solid_bgp();
-    let pixels: Vec<u8> = ppu
-        .frame
-        .iter()
-        .flat_map(|&[r, g, b]| [0xFF, r, g, b])
-        .collect();
     let texture_creator = canvas.texture_creator();
     let mut texture =
         texture_creator.create_texture_static(sdl2::pixels::PixelFormatEnum::ARGB8888, 160, 144)?;
-    texture.update(None, &pixels, 160 * 4)?;
     let mut pump = sdl.event_pump()?;
     let slot = std::time::Duration::from_nanos(1_000_000_000 / 60);
     let mut frames: u64 = 0;
@@ -28,6 +28,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
         }
+        cpu.run(70_224);
+        let bus = cpu.bus_mut();
+        bus.render();
+        let pixels: Vec<u8> = bus
+            .ppu()
+            .unwrap()
+            .frame
+            .iter()
+            .flat_map(|&[r, g, b]| [0xFF, r, g, b])
+            .collect();
+        texture.update(None, &pixels, 160 * 4)?;
         canvas.copy(&texture, None, Some(target))?;
         canvas.present();
         frames += 1;
