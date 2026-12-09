@@ -1,0 +1,126 @@
+/// DMG PPU: registers, LCDC decode, 160×144 RGB frame buffer.
+/// Rendering (tiles, palettes, sprites) is layered on top in later increments.
+pub type Rgb = [u8; 3];
+pub const WIDTH: usize = 160;
+pub const HEIGHT: usize = 144;
+
+pub struct Ppu {
+    // PPU registers (IO 0xFF40–0xFF4B)
+    pub lcdc: u8, // 0xFF40 LCD control
+    pub stat: u8, // 0xFF41 status / mode
+    pub scy: u8,  // 0xFF42 scroll Y
+    pub scx: u8,  // 0xFF43 scroll X
+    pub ly: u8,   // 0xFF44 current scanline
+    pub lyc: u8,  // 0xFF45 LYC compare
+    pub wy: u8,   // 0xFF4A window Y
+    pub wx: u8,   // 0xFF4B window X
+    pub bgp: u8,  // 0xFF47 BG palette
+    pub obp0: u8, // 0xFF48 OBJ palette 0
+    pub obp1: u8, // 0xFF49 OBJ palette 1
+    pub frame: Vec<Rgb>,
+}
+
+impl Default for Ppu {
+    fn default() -> Self {
+        Self {
+            lcdc: 0,
+            stat: 0,
+            scy: 0,
+            scx: 0,
+            ly: 0,
+            lyc: 0,
+            wy: 0,
+            wx: 0,
+            bgp: 0,
+            obp0: 0,
+            obp1: 0,
+            frame: vec![[0, 0, 0]; WIDTH * HEIGHT],
+        }
+    }
+}
+
+impl Ppu {
+    // LCDC bit decode (bit 7..0)
+    pub fn lcd_on(&self) -> bool {
+        self.lcdc & 0x80 != 0
+    }
+    pub fn window_map_9c00(&self) -> bool {
+        self.lcdc & 0x40 != 0
+    }
+    pub fn window_enable(&self) -> bool {
+        self.lcdc & 0x20 != 0
+    }
+    pub fn bg_map_9c00(&self) -> bool {
+        self.lcdc & 0x10 != 0
+    }
+    /// Bit 3: 0 = signed tile indices (0x8800 method), 1 = unsigned 0x8000–0x8FFF.
+    pub fn bg_unsigned_tiles(&self) -> bool {
+        self.lcdc & 0x08 != 0
+    }
+    pub fn obj_8x16(&self) -> bool {
+        self.lcdc & 0x04 != 0
+    }
+    pub fn obj_enable(&self) -> bool {
+        self.lcdc & 0x02 != 0
+    }
+    /// Bit 0: BG & window priority.
+    pub fn bg_priority(&self) -> bool {
+        self.lcdc & 0x01 != 0
+    }
+
+    pub fn pixel(&self, x: usize, y: usize) -> Rgb {
+        self.frame[y * WIDTH + x]
+    }
+
+    pub fn set_pixel(&mut self, x: usize, y: usize, rgb: Rgb) {
+        self.frame[y * WIDTH + x] = rgb;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lcdc_decode() {
+        // 0x91 = 1001_0001: LCD on, BG map 0x9C00, bit 0 set; window/tiles/obj off
+        let ppu = Ppu {
+            lcdc: 0x91,
+            ..Default::default()
+        };
+        assert!(ppu.lcd_on());
+        assert!(ppu.bg_map_9c00());
+        assert!(ppu.bg_priority());
+        assert!(!ppu.window_enable());
+        assert!(!ppu.bg_unsigned_tiles());
+        assert!(!ppu.obj_enable());
+        assert!(!ppu.obj_8x16());
+        assert!(!ppu.window_map_9c00());
+        let ppu = Ppu {
+            lcdc: 0xFF, // every LCDC bit set
+            ..Default::default()
+        };
+        assert!(
+            ppu.lcd_on()
+                && ppu.window_map_9c00()
+                && ppu.window_enable()
+                && ppu.bg_map_9c00()
+                && ppu.bg_unsigned_tiles()
+                && ppu.obj_8x16()
+                && ppu.obj_enable()
+                && ppu.bg_priority()
+        );
+        let ppu = Ppu::default();
+        assert!(!ppu.lcd_on());
+    }
+
+    #[test]
+    fn frame_buffer_rgb() {
+        let mut ppu = Ppu::default();
+        assert_eq!(ppu.frame.len(), WIDTH * HEIGHT);
+        assert_eq!(ppu.pixel(0, 0), [0, 0, 0]);
+        ppu.set_pixel(159, 143, [0x31, 0x83, 0x26]);
+        assert_eq!(ppu.pixel(159, 143), [0x31, 0x83, 0x26]);
+        assert_eq!(ppu.pixel(158, 143), [0, 0, 0]);
+    }
+}

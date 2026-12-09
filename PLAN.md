@@ -83,7 +83,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 ## Phase 4 — PPU (GOAL step 4)
 
-- [ ] `gb-core/src/ppu.rs`: registers, LCDC decode, 160×144 RGB frame buffer. (verify: unit test)
+- [x] `gb-core/src/ppu.rs`: registers, LCDC decode, 160×144 RGB frame buffer. (verify: unit test)
 - [ ] PPU STAT mode machine (0 VBLANK / 1 pixel / 2 OAM / 3) driven by a dot clock. (verify: unit test — mode transitions at scanline boundaries)
 - [ ] Minimal render pass: solid colour from BGP. (verify: unit test — frame buffer filled with BGP colour)
 - [ ] `gb-cli --screenshot` writes binary PPM (P6). (verify: run any ROM; `scripts/evidence.sh` now produces `frame.ppm` + `evidence.txt`)
