@@ -29,6 +29,7 @@ version = "0.1.0"
 name = "gb-sdl"
 version = "0.1.0"
 dependencies = [
+ "gb-core",
  "sdl2",
 ]
 

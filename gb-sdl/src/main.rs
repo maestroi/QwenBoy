@@ -3,14 +3,41 @@ use sdl2::event::Event;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
-    let _window = video.window("qwenboy", 640, 480).build()?;
+    let window = video.window("qwenboy", 640, 480).build()?;
+    let target = sdl2::rect::Rect::new(0, 0, 640, 480);
+    let mut canvas = window.into_canvas().build()?;
+    // PPU is not bus-wired yet (PLAN inc 99): frame is the solid BGP colour, same source as gb-cli --screenshot.
+    let mut ppu = gb_core::ppu::Ppu::default();
+    ppu.render_solid_bgp();
+    let pixels: Vec<u8> = ppu
+        .frame
+        .iter()
+        .flat_map(|&[r, g, b]| [0xFF, r, g, b])
+        .collect();
+    let texture_creator = canvas.texture_creator();
+    let mut texture =
+        texture_creator.create_texture_static(sdl2::pixels::PixelFormatEnum::ARGB8888, 160, 144)?;
+    texture.update(None, &pixels, 160 * 4)?;
     let mut pump = sdl.event_pump()?;
+    let slot = std::time::Duration::from_nanos(1_000_000_000 / 60);
+    let mut frames: u64 = 0;
+    let mut start = std::time::Instant::now();
     loop {
         for event in pump.poll_iter() {
             if let Event::Quit { .. } = event {
                 return Ok(());
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        canvas.copy(&texture, None, Some(target))?;
+        canvas.present();
+        frames += 1;
+        if frames.is_multiple_of(60) {
+            eprintln!("frame {frames}");
+        }
+        let elapsed = start.elapsed();
+        if elapsed < slot {
+            std::thread::sleep(slot - elapsed);
+        }
+        start = std::time::Instant::now();
     }
 }
