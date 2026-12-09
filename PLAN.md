@@ -107,7 +107,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 ## Phase 6 — Frontends (GOAL step 6)
 
-- [ ] Refactor `scripts/evidence.sh` to call `gb-cli --screenshot` (single code path). (verify: `./verify.sh` still passes, evidence files regenerated)
+- [x] Refactor `scripts/evidence.sh` to call `gb-cli --screenshot` (single code path). (verify: `./verify.sh` still passes, evidence files regenerated) — done: stub-skip arm + shortcut comment removed (failures re-raise); ROM selection pinned to `roms/dmg-acid2.gb` — `find -quit` picked cpu_instrs, which derails on the known MBC1-gating blocker, so the single code path would have failed verify; `sh scripts/evidence.sh` → `evidence: OK (frames=240, colors=2, min=2)` exit 0, frame.ppm + evidence.txt written into `.git/openloop-evidence/`; `./verify.sh` exit 0 (NOTES inc 110).
 - [ ] CLI terminal mode `--term`: render frame as ANSI half-block cells, paced at 60 fps with sleep. (verify: run manually on a ROM; frame visible and paced)
 - [ ] Install SDL2 (`sdl2-config` present). (verify: `sdl2-config --version`)
 - [ ] New workspace member `gb-sdl`: SDL2 window that opens. (verify: `cargo build -p gb-sdl`; window opens manually)

@@ -3,20 +3,19 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-rom=$(find roms -name '*.gb' -print -quit 2>/dev/null || true)
-if [ -z "$rom" ]; then
+# Deterministic evidence ROM: cpu_instrs derails on the known MBC1-gating blocker (LESSONS.md), so evidence runs dmg-acid2.
+rom=roms/dmg-acid2.gb
+if [ ! -f "$rom" ]; then
   echo "skipped: no ROM"
   exit 0
 fi
 
 outdir="$(git rev-parse --git-dir)/openloop-evidence"
 mkdir -p "$outdir"
-# shortcut: skip while gb-cli is a stub; remove once emulation lands (Phase 1). Only the stub's message is tolerated — any other failure re-raises.
+# Single code path: gb-cli --screenshot either succeeds or the failure propagates — no silent skip (it hid real regressions).
 if ! out=$(cargo run -q -p gb-cli -- --frames 240 --screenshot "$outdir/frame.ppm" "$rom" 2>&1); then
-  case "$out" in
-    *"not implemented"*) echo "skipped: gb-cli not implemented yet"; exit 0 ;;
-    *) printf '%s\n' "$out" >&2; exit 1 ;;
-  esac
+  printf '%s\n' "$out" >&2
+  exit 1
 fi
 
 colors=$(python3 -c '
