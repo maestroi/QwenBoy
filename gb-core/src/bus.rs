@@ -1,6 +1,7 @@
 use crate::cartridge::Mbc1;
 use crate::interrupts::{Interrupts, IF_TIMER};
 use crate::joypad::Joypad;
+use crate::ppu::Ppu;
 use crate::timer::Timer;
 
 /// DMG memory map regions. Unhandled addresses read 0xFF (floating bus) and drop writes.
@@ -18,6 +19,12 @@ pub trait Bus {
     fn read(&self, addr: u16) -> u8;
     fn write(&mut self, addr: u16, val: u8);
     fn tick(&mut self, _cycles: u32) {}
+    /// Render one frame into the PPU frame buffer; no-op without a PPU.
+    fn render(&mut self) {}
+    /// The bus's PPU, if it has one.
+    fn ppu(&self) -> Option<&Ppu> {
+        None
+    }
     /// Press d-pad/button keys (DPAD_*/BTN_* masks, 1 = pressed); no-op without a joypad.
     fn set_keys(&mut self, _dpad: u8, _buttons: u8) {}
 }
@@ -70,7 +77,8 @@ impl Bus for RamBus {
 }
 
 /// ROM + RAM bus: cart reads 0x0000–0x7FFF through the MBC1 bank mapping,
-/// joypad at 0xFF00, timer at 0xFF04–0xFF07, everything else delegates to RamBus.
+/// joypad at 0xFF00, timer at 0xFF04–0xFF07, PPU registers at 0xFF40–0xFF4B
+/// and OAM at 0xFE00–0xFE9F, everything else delegates to RamBus.
 pub struct RomBus {
     rom: Vec<u8>,
     ram: RamBus,
@@ -78,6 +86,7 @@ pub struct RomBus {
     timer: Timer,
     mbc: Mbc1,
     interrupts: Interrupts,
+    ppu: Ppu,
 }
 
 impl RomBus {
@@ -89,6 +98,43 @@ impl RomBus {
             timer: Timer::default(),
             mbc: Mbc1::default(),
             interrupts: Interrupts::default(),
+            ppu: Ppu::default(),
+        }
+    }
+
+    /// PPU IO registers 0xFF40–0xFF4B; unassigned gaps (0xFF46 DMA, 0xFF4E–4F)
+    /// read floating-bus 0xFF and drop writes, like the rest of IO.
+    fn ppu_reg_read(&self, addr: u16) -> u8 {
+        match addr {
+            0xFF40 => self.ppu.lcdc,
+            0xFF41 => self.ppu.stat,
+            0xFF42 => self.ppu.scy,
+            0xFF43 => self.ppu.scx,
+            0xFF44 => self.ppu.ly,
+            0xFF45 => self.ppu.lyc,
+            0xFF47 => self.ppu.bgp,
+            0xFF48 => self.ppu.obp0,
+            0xFF49 => self.ppu.obp1,
+            0xFF4A => self.ppu.wy,
+            0xFF4B => self.ppu.wx,
+            _ => 0xFF, // 0xFF46 DMA, 0xFF4E–4F: unimplemented
+        }
+    }
+
+    fn ppu_reg_write(&mut self, addr: u16, val: u8) {
+        match addr {
+            0xFF40 => self.ppu.lcdc = val,
+            0xFF41 => self.ppu.stat = val,
+            0xFF42 => self.ppu.scy = val,
+            0xFF43 => self.ppu.scx = val,
+            0xFF44 => self.ppu.ly = val,
+            0xFF45 => self.ppu.lyc = val,
+            0xFF47 => self.ppu.bgp = val,
+            0xFF48 => self.ppu.obp0 = val,
+            0xFF49 => self.ppu.obp1 = val,
+            0xFF4A => self.ppu.wy = val,
+            0xFF4B => self.ppu.wx = val,
+            _ => {}
         }
     }
 }
@@ -101,6 +147,8 @@ impl Bus for RomBus {
             0xFF04..=0xFF07 => self.timer.read(addr as u8),
             0xFF0F => self.interrupts.iflags,
             0xFFFF => self.interrupts.ienable,
+            0xFF40..=0xFF4B => self.ppu_reg_read(addr),
+            0xFE00..=0xFE9F => self.ppu.oam[(addr.wrapping_sub(0xFE00)) as usize],
             _ => self.ram.read(addr),
         }
     }
@@ -114,16 +162,32 @@ impl Bus for RomBus {
             0xFF04..=0xFF07 => self.timer.write(addr as u8, val),
             0xFF0F => self.interrupts.iflags = val & 0x1F,
             0xFFFF => self.interrupts.ienable = val & 0x1F,
+            0xFF40..=0xFF4B => self.ppu_reg_write(addr, val),
+            0xFE00..=0xFE9F => self.ppu.oam[(addr.wrapping_sub(0xFE00)) as usize] = val,
             _ => self.ram.write(addr, val),
         }
     }
 
     fn tick(&mut self, cycles: u32) {
         self.timer.tick(cycles);
+        for _ in 0..cycles {
+            self.ppu.tick(); // one dot per cycle: LY/mode advance with the CPU
+        }
         if self.timer.overflow {
             self.timer.overflow = false; // consumed: raise the IF timer bit
             self.interrupts.iflags |= IF_TIMER;
         }
+    }
+
+    fn render(&mut self) {
+        let oam = self.ppu.oam; // copy: closures below borrow `ram`, not `self`
+        let ram = &self.ram;
+        self.ppu.render_bg(|a| ram.read(a));
+        self.ppu.render_sprites(&oam, |a| ram.read(a));
+    }
+
+    fn ppu(&self) -> Option<&Ppu> {
+        Some(&self.ppu)
     }
 
     fn set_keys(&mut self, dpad: u8, buttons: u8) {
@@ -219,6 +283,22 @@ mod tests {
         assert_eq!(bus.read(0xFF00), 0xE5); // 0xC0 | 0x20 | ~0x0A & 0x0F
         bus.set_keys(0, crate::joypad::BTN_START); // buttons not selected: both masks drop out
         assert_eq!(bus.read(0xFF00), 0xEF); // 0xC0 | 0x20 | 0x0F
+    }
+
+    #[test]
+    fn ppu_wired_through_bus() {
+        let mut bus = RomBus::new(vec![], RamBus::new());
+        // LCDC: LCD on (bit 7), unsigned tiles (bit 3 → 0x8000), BG on (bit 0);
+        // BG map stays 0x9800 (bit 4 clear — this codebase's bit layout, not Pandocs').
+        bus.write(0xFF40, 0x89);
+        bus.write(0xFF47, 0xE4); // BGP: colour 1 = light grey (170)
+        bus.write(0x8000, 0x55); // tile 0 hi byte: pixels 0–3 = colour 1
+        bus.write(0x9800, 0x00); // map entry 0 -> tile 0
+        bus.write(0xFE00, 0x7B); // one OAM byte
+        bus.render();
+        // Old code: IO/OAM writes dropped -> LCDC 0 -> solid white 255.
+        assert_eq!(bus.ppu().unwrap().frame[0], [170, 170, 170]); // BGP colour 1
+        assert_eq!(bus.read(0xFE00), 0x7B); // OAM round-trips through the bus
     }
 
     #[test]

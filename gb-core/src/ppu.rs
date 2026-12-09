@@ -13,20 +13,21 @@ pub const MODE_PIXEL_TRANSFER: u8 = 3;
 
 pub struct Ppu {
     // PPU registers (IO 0xFF40–0xFF4B)
-    pub lcdc: u8, // 0xFF40 LCD control
-    pub stat: u8, // 0xFF41 status / mode
-    pub scy: u8,  // 0xFF42 scroll Y
-    pub scx: u8,  // 0xFF43 scroll X
-    pub ly: u8,   // 0xFF44 current scanline
-    pub dot: u16, // dots into the current scanline (drives the STAT machine)
-    pub mode: u8, // STAT bits 0–1
-    pub lyc: u8,  // 0xFF45 LYC compare
-    pub wy: u8,   // 0xFF4A window Y
-    pub wx: u8,   // 0xFF4B window X
-    pub wly: u8,  // internal window line counter (not an IO register)
-    pub bgp: u8,  // 0xFF47 BG palette
-    pub obp0: u8, // 0xFF48 OBJ palette 0
-    pub obp1: u8, // 0xFF49 OBJ palette 1
+    pub lcdc: u8,        // 0xFF40 LCD control
+    pub stat: u8,        // 0xFF41 status / mode
+    pub scy: u8,         // 0xFF42 scroll Y
+    pub scx: u8,         // 0xFF43 scroll X
+    pub ly: u8,          // 0xFF44 current scanline
+    pub dot: u16,        // dots into the current scanline (drives the STAT machine)
+    pub mode: u8,        // STAT bits 0–1
+    pub lyc: u8,         // 0xFF45 LYC compare
+    pub wy: u8,          // 0xFF4A window Y
+    pub wx: u8,          // 0xFF4B window X
+    pub wly: u8,         // internal window line counter (not an IO register)
+    pub bgp: u8,         // 0xFF47 BG palette
+    pub obp0: u8,        // 0xFF48 OBJ palette 0
+    pub obp1: u8,        // 0xFF49 OBJ palette 1
+    pub oam: [u8; 0xA0], // sprite attribute memory (IO 0xFE00–0xFE9F)
     pub frame: Vec<Rgb>,
     pub bg_index: Vec<u8>, // BG/window colour index per pixel (OBJ priority)
 }
@@ -48,6 +49,7 @@ impl Default for Ppu {
             bgp: 0,
             obp0: 0,
             obp1: 0,
+            oam: [0; 0xA0],
             frame: vec![[0, 0, 0]; WIDTH * HEIGHT],
             bg_index: vec![0; WIDTH * HEIGHT],
         }
