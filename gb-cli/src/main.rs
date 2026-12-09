@@ -97,11 +97,10 @@ fn main() {
     }
     println!("{}", String::from_utf8_lossy(&cpu.serial));
     if let Some(path) = screenshot {
-        // PPU is not bus-wired yet: solid BGP colour for any ROM (Phase 4 lines below do real rendering).
-        let mut ppu = gb_core::ppu::Ppu::default();
-        ppu.render_solid_bgp();
+        let bus = cpu.bus_mut();
+        bus.render();
         let mut data = b"P6\n160 144\n255\n".to_vec();
-        for px in &ppu.frame {
+        for px in &bus.ppu().unwrap().frame {
             data.extend_from_slice(px);
         }
         if let Err(e) = std::fs::write(&path, &data) {

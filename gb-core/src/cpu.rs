@@ -63,6 +63,11 @@ impl Cpu {
         self.bus = Some(bus);
     }
 
+    /// Borrow the wired bus (for frontends that need `render()`/`ppu()` after a run).
+    pub fn bus_mut(&mut self) -> &mut dyn Bus {
+        &mut **self.bus.as_mut().unwrap()
+    }
+
     /// HALT wakes on a pending interrupt; with IME set the CPU dispatches it:
     /// push PC, jump to the vector (0x0040 + bit*8), clear the IF bit, IME off.
     fn poll_interrupts(&mut self, bus: &mut dyn Bus) {
