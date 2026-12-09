@@ -14,6 +14,8 @@ pub struct Square {
     pub env_volume: u8,
     /// 256-cycle ticks until the next envelope sweep; rate = NRx2 bits 7–4.
     pub env_remaining: u16,
+    /// Current square level; toggled by the frequency clock (bus-wiring increment).
+    pub output: bool,
 }
 
 #[derive(Default)]
@@ -62,6 +64,21 @@ impl Square {
     /// Length expiry gates the channel: silent once the timer runs out.
     pub fn active(&self) -> bool {
         self.length_remaining > 0
+    }
+}
+
+impl Apu {
+    /// Mix both channels into one sample: an active, unmuted channel contributes
+    /// its envelope volume (0–15), signed by its current square level.
+    pub fn sample(&self) -> i16 {
+        let mut sum = 0i16;
+        for ch in [&self.ch1, &self.ch2] {
+            if ch.active() && ch.env_volume > 0 {
+                let v = ch.env_volume as i16;
+                sum += if ch.output { v } else { -v };
+            }
+        }
+        sum
     }
 }
 
@@ -140,5 +157,28 @@ mod tests {
             apu.ch1.tick_env();
         }
         assert_eq!(apu.ch1.env_volume, 4);
+    }
+
+    #[test]
+    fn sample_mixes_channels() {
+        let mut apu = Apu::default();
+        assert_eq!(apu.sample(), 0); // nothing triggered → silence
+        apu.ch1.volume = 0x07; // initial volume 7, rate 0 (no sweep)
+        apu.ch1.length = 0;
+        apu.ch1.trigger();
+        apu.ch1.output = true;
+        assert_eq!(apu.sample(), 7); // ch1 alone, high level
+        apu.ch1.output = false;
+        assert_eq!(apu.sample(), -7); // level flips the sign
+        apu.ch2.volume = 0x03; // initial volume 3
+        apu.ch2.length = 0;
+        apu.ch2.trigger();
+        apu.ch2.output = true;
+        apu.ch1.output = true;
+        assert_eq!(apu.sample(), 10); // 7 + 3
+        apu.ch1.env_volume = 0; // muted channel drops out
+        assert_eq!(apu.sample(), 3);
+        apu.ch2.length_remaining = 0; // expired channel drops out too
+        assert_eq!(apu.sample(), 0);
     }
 }
