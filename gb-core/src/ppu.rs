@@ -230,8 +230,8 @@ impl Ppu {
     /// OBJ layer: per scanline, scan OAM (≤10 sprites) and draw each 8×8 or
     /// 8×16 sprite (LCDC bit 2) over the frame buffer — colour index 0 is
     /// transparent, colours go through OBP0. Sprites always use unsigned tile
-    /// addressing (0x8000 base, LCDC bit 4 ignored). BG priority and OBP1 are
-    /// later increments.
+    /// addressing (0x8000 base, LCDC bit 4 ignored). OAM flags bit 5 X-flips
+    /// the row. BG priority and OBP1 are later increments.
     pub fn render_sprites(&mut self, oam: &[u8], read: impl Fn(u16) -> u8) {
         if !self.obj_enable() {
             return;
@@ -253,7 +253,14 @@ impl Ppu {
                 };
                 let addr = 0x8000u16 + tile * 16 + row_in_tile * 2;
                 let row16 = ((read(addr) as u16) << 8) | read(addr.wrapping_add(1)) as u16;
-                for (col, &ci) in self.fetch_row_bits(row16).iter().enumerate() {
+                let bits = self.fetch_row_bits(row16);
+                for col in 0..8usize {
+                    // OAM flags bit 5: X-flip mirrors the row within the sprite.
+                    let ci = if entry[3] & 0x20 != 0 {
+                        bits[7 - col]
+                    } else {
+                        bits[col]
+                    };
                     let px = sx + col as i16;
                     if ci != 0 && px >= 0 && px < WIDTH as i16 {
                         self.set_pixel(px as usize, y, self.palette_color(self.obp0, ci));
@@ -629,5 +636,35 @@ mod tests {
         plain.render_sprites(&oam, read);
         assert_eq!(plain.pixel(0, 10), [85, 85, 85]);
         assert_eq!(plain.pixel(0, 18), [0, 0, 0]);
+    }
+
+    #[test]
+    fn render_sprites_x_flip() {
+        // Tile 1 row 0: only pixel col 1 is colour 1 (hi 0x10). X-flip (OAM
+        // flags bit 5) mirrors it to col 6. Sprite at (Y=26, X=28) → (20, 10).
+        let mut vram = vec![0u8; 0x2000];
+        vram[0x10] = 0x10;
+        let read = |addr: u16| vram[(addr - 0x8000) as usize];
+        let mut oam = vec![0u8; 4 * 4];
+        oam[0] = 26;
+        oam[1] = 28;
+        oam[2] = 1;
+        let mut plain = Ppu {
+            lcdc: 0x02,
+            obp0: 0xE4,
+            ..Default::default()
+        };
+        plain.render_sprites(&oam, read);
+        assert_eq!(plain.pixel(21, 10), [170, 170, 170]);
+        assert_eq!(plain.pixel(26, 10), [0, 0, 0]);
+        oam[3] = 0x20; // X-flip
+        let mut flipped = Ppu {
+            lcdc: 0x02,
+            obp0: 0xE4,
+            ..Default::default()
+        };
+        flipped.render_sprites(&oam, read);
+        assert_eq!(flipped.pixel(26, 10), [170, 170, 170]);
+        assert_eq!(flipped.pixel(21, 10), [0, 0, 0]);
     }
 }
