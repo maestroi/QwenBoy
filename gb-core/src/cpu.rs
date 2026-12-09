@@ -10,6 +10,8 @@ pub struct Cpu {
     pub hl: u16,
     pub halted: bool,
     pub ime: bool,
+    /// EI sets this; the next `step()` consumes it (interrupts enabled one instruction after EI).
+    pub ime_pending: bool,
     pub serial: Vec<u8>,
     bus: Option<Box<dyn Bus>>,
 }
@@ -26,6 +28,7 @@ impl Cpu {
             hl: 0,
             halted: false,
             ime: false,
+            ime_pending: false,
             serial: Vec::new(),
             bus: None,
         }
@@ -69,6 +72,11 @@ impl Cpu {
     pub fn step(&mut self, bus: &mut dyn Bus) -> u32 {
         if self.halted {
             return 0;
+        }
+        // EI delay slot: IME flips when the instruction after EI executes
+        if self.ime_pending {
+            self.ime = true;
+            self.ime_pending = false;
         }
         let opcode = bus.read(self.pc);
         self.pc = self.pc.wrapping_add(1);
@@ -371,9 +379,9 @@ impl Cpu {
                 self.halted = true;
                 4
             }
-            // EI/DI: interrupt-master-enable toggle (delay slot is Phase 3)
+            // EI: delay slot — ime_pending flips IME at the start of the next step()
             0xFB => {
-                self.ime = true;
+                self.ime_pending = true;
                 4
             }
             0xF3 => {
@@ -2368,12 +2376,33 @@ mod tests {
         assert!(!cpu.ime);
         bus.write(0x0100, 0xFB); // EI
         cpu.step(&mut bus);
-        assert!(cpu.ime);
+        assert!(!cpu.ime && cpu.ime_pending); // delay slot: not enabled until the next instruction
         assert_eq!(cpu.pc, 0x0101);
         bus.write(0x0101, 0xF3); // DI
         cpu.step(&mut bus);
-        assert!(!cpu.ime);
+        assert!(!cpu.ime); // pending EI consumed, then DI clears it
         assert_eq!(cpu.pc, 0x0102);
+    }
+
+    /// EI delay slot: interrupts enabled one instruction after EI.
+    #[test]
+    fn ei_delay_slot() {
+        let mut bus = TestBus::default();
+        let mut cpu = Cpu::reset();
+        bus.write(0x0100, 0xFB); // EI
+        bus.write(0x0101, 0x00); // NOP — the delayed slot
+        cpu.step(&mut bus);
+        assert!(!cpu.ime && cpu.ime_pending); // right after EI: not yet enabled
+        cpu.step(&mut bus); // NOP executes, IME flips
+        assert!(cpu.ime && !cpu.ime_pending);
+        assert_eq!(cpu.pc, 0x0102);
+        // EI followed by DI stays disabled (DI consumes the pending flag, then clears IME)
+        bus.write(0x0102, 0xFB); // EI
+        bus.write(0x0103, 0xF3); // DI
+        cpu.step(&mut bus);
+        cpu.step(&mut bus);
+        assert!(!cpu.ime && !cpu.ime_pending);
+        assert_eq!(cpu.pc, 0x0104);
     }
 
     /// Every byte 0x00–0xFF and every 0xCB byte must dispatch: either execute
