@@ -67,7 +67,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 ## Phase 2 — Memory map + cartridge (GOAL step 2)
 
-- [ ] `gb-core/src/cartridge.rs`: parse ROM header (title @0x134, cartridge type @0x147, ROM/RAM sizes, entry point). (verify: unit test with synthetic header bytes)
+- [x] `gb-core/src/cartridge.rs`: parse ROM header (title @0x134, cartridge type @0x147, ROM/RAM sizes, entry point). (verify: unit test with synthetic header bytes)
 - [ ] MBC1 write decode in `cartridge.rs`: RAM enable (0x0000–0x1FFF), ROM bank low bits (0x2000–0x3FFF), RAM/ROM bank high bits (0x4000–0x5FFF). (verify: unit test)
 - [ ] MBC1 banked read mapping in `cartridge.rs`. (verify: unit test switching banks on a fake multi-bank ROM)
 - [ ] Full memory map constants (VRAM 0x8000, cart, IO, HRAM) wired into `Bus` with cartridge attached. (verify: unit test — cart reads via bus return banked bytes)
