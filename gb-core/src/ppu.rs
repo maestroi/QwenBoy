@@ -137,6 +137,11 @@ impl Ppu {
     pub fn fetch_tile_row(&self, tile_idx: u8, row: u8, read: impl Fn(u16) -> u8) -> [u8; 8] {
         let addr = self.tile_row_addr(tile_idx, row);
         let row16 = ((read(addr) as u16) << 8) | read(addr.wrapping_add(1)) as u16;
+        self.fetch_row_bits(row16)
+    }
+
+    /// Decode 8 colour indices from a tile-row hi/lo pair (x=0 is bit 15).
+    fn fetch_row_bits(&self, row16: u16) -> [u8; 8] {
         let mut pixels = [0u8; 8];
         for (x, px) in pixels.iter_mut().enumerate() {
             *px = ((row16 >> (14 - 2 * x)) & 3) as u8;
@@ -199,6 +204,51 @@ impl Ppu {
             }
             if window_line && win_x_start < WIDTH {
                 self.wly = self.wly.wrapping_add(1);
+            }
+        }
+    }
+
+    /// Scan OAM (4-byte entries: Y, X, tile, flags) for sprites whose 8px
+    /// height covers `line` (DMG: top edge at Y-16). Returns sprite indices
+    /// in OAM order; the 11th+ sprite on a line is dropped. Hardcoded 8px
+    /// tall — 8×16 support is a later increment.
+    pub fn obj_scan_line(&self, line: u8, oam: &[u8]) -> Vec<u8> {
+        let mut found = Vec::new();
+        for (i, entry) in oam.chunks(4).enumerate() {
+            if found.len() == 10 {
+                break;
+            }
+            let top = entry[0].wrapping_sub(16);
+            if line.wrapping_sub(top) < 8 {
+                found.push(i as u8);
+            }
+        }
+        found
+    }
+
+    /// OBJ layer: per scanline, scan OAM (≤10 sprites) and draw each 8×8
+    /// sprite over the frame buffer — colour index 0 is transparent, colours
+    /// go through OBP0. Sprites always use unsigned tile addressing
+    /// (0x8000 base, LCDC bit 4 ignored). BG priority and OBP1 are later
+    /// increments.
+    pub fn render_sprites(&mut self, oam: &[u8], read: impl Fn(u16) -> u8) {
+        if !self.obj_enable() {
+            return;
+        }
+        for y in 0..HEIGHT {
+            for &idx in &self.obj_scan_line(y as u8, oam) {
+                let base = idx as usize * 4;
+                let entry = &oam[base..base + 4];
+                let row = (y as u16 + 16).wrapping_sub(u16::from(entry[0])) as u8;
+                let sx = entry[1] as i16 - 8; // screen x of the sprite's left edge
+                let addr = 0x8000u16 + u16::from(entry[2]) * 16 + u16::from(row) * 2;
+                let row16 = ((read(addr) as u16) << 8) | read(addr.wrapping_add(1)) as u16;
+                for (col, &ci) in self.fetch_row_bits(row16).iter().enumerate() {
+                    let px = sx + col as i16;
+                    if ci != 0 && px >= 0 && px < WIDTH as i16 {
+                        self.set_pixel(px as usize, y, self.palette_color(self.obp0, ci));
+                    }
+                }
             }
         }
     }
@@ -474,5 +524,61 @@ mod tests {
         ppu.render_bg(read);
         assert_eq!(ppu.pixel(80, 80), [170, 170, 170]);
         assert_eq!(ppu.wly, 0);
+    }
+
+    #[test]
+    fn obj_scan_line() {
+        // 12 sprites all covering line 20 (Y=36 → top edge 20): only the
+        // first 10 in OAM order survive.
+        let mut oam = vec![0u8; 40 * 4];
+        for i in 0..12 {
+            oam[i * 4] = 36;
+            oam[i * 4 + 1] = 8 + i as u8;
+        }
+        let ppu = Ppu::default();
+        assert_eq!(ppu.obj_scan_line(20, &oam), (0..10).collect::<Vec<u8>>());
+        // Line outside the sprite's 8px band (top 20 → lines 20..=27).
+        assert!(ppu.obj_scan_line(19, &oam).is_empty());
+        assert!(ppu.obj_scan_line(28, &oam).is_empty());
+        // Y=0 → top 240, off-screen bottom: never scanned.
+        oam.fill(0);
+        assert!(ppu.obj_scan_line(0, &oam).is_empty());
+    }
+
+    #[test]
+    fn render_sprites() {
+        // Fake VRAM: tile 1 row 0 = x0 colour 0 (transparent), x1 colour 1;
+        // row 1 = all colour 1 (0x55 = 0b01×4).
+        let mut vram = vec![0u8; 0x2000];
+        vram[0x10] = 0x10; // row 0 hi: 0b00_01_0000_0000
+        vram[0x12..0x14].fill(0x55);
+        let read = |addr: u16| vram[(addr - 0x8000) as usize];
+        // Sprite 0 at (Y=26, X=28) → screen top-left (20, 10), tile 1.
+        // Sprite 1 at X=4 → left edge off-screen at x=-4, cols 4..7 land at 0..3.
+        let mut oam = vec![0u8; 40 * 4];
+        oam[0] = 26;
+        oam[1] = 28;
+        oam[2] = 1;
+        oam[4] = 26;
+        oam[5] = 4;
+        oam[6] = 1;
+        let mut ppu = Ppu {
+            lcdc: 0x02, // OBJ enable
+            obp0: 0xE4, // colour 1 → grey 170
+            ..Default::default()
+        };
+        ppu.render_sprites(&oam, read);
+        // Colour 0 transparent: pixel left of the drawn ones stays black.
+        assert_eq!(ppu.pixel(20, 10), [0, 0, 0]);
+        assert_eq!(ppu.pixel(21, 10), [170, 170, 170]); // colour 1 via OBP0
+        assert_eq!(ppu.pixel(20, 11), [170, 170, 170]); // row 1 all colour 1
+        assert_eq!(ppu.pixel(27, 11), [170, 170, 170]);
+        // Off-screen left: sprite 1's cols 4..7 wrap onto screen x 0..3.
+        assert_eq!(ppu.pixel(0, 11), [170, 170, 170]);
+        assert_eq!(ppu.pixel(4, 11), [0, 0, 0]);
+        // OBJ disabled (lcdc bit 1 clear): nothing drawn.
+        let mut off = Ppu::default();
+        off.render_sprites(&oam, read);
+        assert_eq!(off.pixel(21, 10), [0, 0, 0]);
     }
 }
