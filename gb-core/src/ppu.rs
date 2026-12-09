@@ -241,7 +241,7 @@ impl Ppu {
             return;
         }
         for y in 0..HEIGHT {
-            for &idx in &self.obj_scan_line(y as u8, oam) {
+            for idx in self.obj_scan_line(y as u8, oam).into_iter().rev() {
                 let base = idx as usize * 4;
                 let entry = &oam[base..base + 4];
                 let row = (y as u16 + 16).wrapping_sub(u16::from(entry[0])) as u8;
@@ -611,6 +611,27 @@ mod tests {
         let mut off = Ppu::default();
         off.render_sprites(&oam, read);
         assert_eq!(off.pixel(21, 10), [0, 0, 0]);
+        // DMG object-to-object priority: on overlap the lower OAM index wins.
+        // Both use tile 1 row 1 (all colour 1); sprite 0 -> OBP0 (170), sprite 1
+        // -> OBP1 (85). They overlap at x 20..23 on screen y 11.
+        let mut oam_ov = vec![0u8; 40 * 4];
+        oam_ov[0] = 26;
+        oam_ov[1] = 28; // sprite 0, OBP0
+        oam_ov[2] = 1;
+        oam_ov[4] = 26;
+        oam_ov[5] = 24; // sprite 1, OBP1
+        oam_ov[6] = 1;
+        oam_ov[7] = 0x10; // flags bit 4 -> OBP1
+        let mut ov = Ppu {
+            lcdc: 0x02,
+            obp0: 0xE4, // colour 1 -> 170
+            obp1: 0x1B, // colour 1 -> 85
+            ..Default::default()
+        };
+        ov.render_sprites(&oam_ov, read);
+        assert_eq!(ov.pixel(22, 11), [170, 170, 170]); // overlap: lower index (OBP0) wins
+        assert_eq!(ov.pixel(17, 11), [85, 85, 85]); // sprite 1 only: still drawn via OBP1
+        assert_eq!(ov.pixel(26, 11), [170, 170, 170]); // sprite 0 only
     }
 
     #[test]
