@@ -1,3 +1,4 @@
+use crate::apu::Apu;
 use crate::cartridge::Mbc1;
 use crate::interrupts::{Interrupts, IF_TIMER};
 use crate::joypad::Joypad;
@@ -77,7 +78,7 @@ impl Bus for RamBus {
 }
 
 /// ROM + RAM bus: cart reads 0x0000–0x7FFF through the MBC1 bank mapping,
-/// joypad at 0xFF00, timer at 0xFF04–0xFF07, PPU registers at 0xFF40–0xFF4B
+/// joypad at 0xFF00, timer at 0xFF04–0xFF07, APU at 0xFF10–0xFF2F, PPU registers at 0xFF40–0xFF4B
 /// and OAM at 0xFE00–0xFE9F, everything else delegates to RamBus.
 pub struct RomBus {
     rom: Vec<u8>,
@@ -87,6 +88,7 @@ pub struct RomBus {
     mbc: Mbc1,
     interrupts: Interrupts,
     ppu: Ppu,
+    apu: Apu,
 }
 
 impl RomBus {
@@ -99,6 +101,7 @@ impl RomBus {
             mbc: Mbc1::default(),
             interrupts: Interrupts::default(),
             ppu: Ppu::default(),
+            apu: Apu::default(),
         }
     }
 
@@ -160,6 +163,7 @@ impl Bus for RomBus {
             0x6000..=CART_END => {}
             0xFF00 => self.joypad.write(val),
             0xFF04..=0xFF07 => self.timer.write(addr as u8, val),
+            0xFF10..=0xFF2F => self.apu.write(addr, val),
             0xFF0F => self.interrupts.iflags = val & 0x1F,
             0xFFFF => self.interrupts.ienable = val & 0x1F,
             0xFF40..=0xFF4B => self.ppu_reg_write(addr, val),
@@ -252,6 +256,25 @@ mod tests {
         assert_eq!(bus.read(0xFF0F) & IF_TIMER, IF_TIMER); // IF timer bit raised
         bus.write(0xFF0F, 0x00);
         assert_eq!(bus.read(0xFF0F), 0x00); // clearable by writing
+    }
+
+    #[test]
+    fn apu_registers_wired_through_bus() {
+        let mut bus = RomBus::new(vec![], RamBus::new());
+        bus.write(0xFF11, 0x3F); // NR11: length data 63
+        bus.write(0xFF12, 0x17); // NR12: rate 1, sweep up, initial volume 7
+        bus.write(0xFF13, 0x34); // NR13: freq low byte
+        bus.write(0xFF14, 0x82); // NR14: trigger + freq high bits 2
+        assert_eq!(bus.apu.ch1.length, 0x3F);
+        assert_eq!(bus.apu.ch1.volume, 0x17);
+        assert_eq!(bus.apu.ch1.freq, 0x234); // low 0x34 | high 2 << 8
+        assert!(bus.apu.ch1.active()); // trigger loaded length: 64 - 63 = 1 tick
+        assert_eq!(bus.apu.ch1.env_volume, 7); // envelope reloaded on trigger
+        bus.write(0xFF18, 0x01); // NR23: ch2 freq low
+        assert_eq!(bus.apu.ch2.freq, 1);
+        bus.write(0xFF19, 0x80); // NR24: trigger ch2 only
+        assert!(bus.apu.ch2.active());
+        assert_eq!(bus.apu.sample(), -7); // ch1 vol 7 (level low), ch2 muted (vol 0)
     }
 
     #[test]

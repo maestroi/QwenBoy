@@ -80,6 +80,30 @@ impl Apu {
         }
         sum
     }
+
+    /// Feed a CPU write to the APU register space (0xFF10–0xFF2F) into channel
+    /// fields: NR11–NR14 → ch1, NR21–NR24 → ch2 (NRx4 bit 7 triggers). NRx0
+    /// sweep, ch3/ch4 (0xFF1A–1F) and master control (0xFF2x) are dropped —
+    /// accuracy not required (GOAL step 7).
+    pub fn write(&mut self, addr: u16, val: u8) {
+        let ch = match addr {
+            0xFF11..=0xFF14 => &mut self.ch1,
+            0xFF16..=0xFF19 => &mut self.ch2,
+            _ => return,
+        };
+        match addr {
+            0xFF11 | 0xFF16 => ch.length = val,
+            0xFF12 | 0xFF17 => ch.volume = val,
+            0xFF13 | 0xFF18 => ch.freq = (ch.freq & 0x700) | val as u16,
+            _ => {
+                // NRx4: freq high bits 2–3; bit 7 triggers (reloads length + envelope)
+                ch.freq = (ch.freq & 0x00FF) | ((val as u16 & 0x07) << 8);
+                if val & 0x80 != 0 {
+                    ch.trigger();
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
