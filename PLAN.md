@@ -85,7 +85,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 - [x] `gb-core/src/ppu.rs`: registers, LCDC decode, 160×144 RGB frame buffer. (verify: unit test)
 - [x] PPU STAT mode machine (0 VBLANK / 1 pixel / 2 OAM / 3) driven by a dot clock. (verify: unit test — mode transitions at scanline boundaries) — done: `Ppu` gained `dot: u16`/`mode: u8` + consts `DOTS_PER_LINE=456`/`VBLANK_LINES=10`/`MODE_*`; `pub fn tick(&mut self)` advances one dot (mode 2 dots 0–79, 3 dots 80–159, 1 dots 160–455, 0 on lines 144–153) and mirrors the mode into STAT bits 0–1. Test `stat_mode_machine`.
-- [ ] Minimal render pass: solid colour from BGP. (verify: unit test — frame buffer filled with BGP colour)
+- [x] Minimal render pass: solid colour from BGP. (verify: unit test — frame buffer filled with BGP colour)
 - [ ] `gb-cli --screenshot` writes binary PPM (P6). (verify: run any ROM; `scripts/evidence.sh` now produces `frame.ppm` + `evidence.txt`)
 - [ ] Background: tile fetch with signed/unsigned addressing. (verify: unit test)
 - [ ] Background: tilemap @0x9800. (verify: unit test — synthetic tilemap renders expected pixels)
