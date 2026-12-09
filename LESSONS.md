@@ -1,10 +1,10 @@
 # LESSONS — qwenboy playbook
 
 ## Where things live
-- Workspace root `Cargo.toml`: `gb-core` (lib) + `gb-cli` (bin); `gb-core/src/lib.rs` declares `bus`, `cartridge`, `cpu`, `interrupts`, `timer`.
-- `gb-core/src/bus.rs` — `Bus` trait (`read`/`write`/`tick`), `RamBus` (RAM 0xA000–0xDFFF mirrored `& 0x1FFF`, VRAM, HRAM; OAM/IO stubs read 0xFF / drop writes), `RomBus` (cart 0x0000–0x7FFF via `Mbc1`, timer 0xFF04–0xFF07, IF 0xFF0F / IE 0xFFFF, rest → RamBus; cart-RAM window 0x6000–0x7FFF dropped).
-- `gb-core/src/cpu.rs` (~2500 lines — don't read it whole; `grep -n` for the arm/helper you need): `Cpu` owns `bus: Option<Box<dyn Bus>>`; `step(&mut self, bus: &mut dyn Bus) -> u32` returns cycles; `run(max_steps)` ticks the bus per step; reset PC=0x0100, AF=0x01B0, SP=0xFFFE. Only `todo!()` left: the 10 illegal bytes 0x08/0x10/0xD3/0xD9/0xDB/0xDD/0xE3/0xEB/0xED/0xFD.
-- `gb-core/src/timer.rs` — `Timer` (div/tima/tma/tac, `pub overflow`), `tick(cycles)`. `gb-core/src/cartridge.rs` — `Header::parse`, `Mbc1` write/read (RAM-mode banking is a shortcut). `gb-core/src/interrupts.rs` — `Interrupts { iflags, ienable }`, `IF_TIMER`; CPU dispatch not implemented (Phase 3).
+- Workspace `Cargo.toml`: `gb-core` (lib) + `gb-cli` (bin); `gb-core/src/lib.rs` declares `bus`, `cartridge`, `cpu`, `interrupts`, `timer`.
+- `gb-core/src/bus.rs` — `Bus` trait (`read`/`write`/`tick`); `RamBus` (RAM 0xA000–0xDFFF mirrored `& 0x1FFF`, VRAM, HRAM; OAM/IO stubs read 0xFF / drop writes); `RomBus` (cart 0x0000–0x7FFF via `Mbc1`, timer 0xFF04–0xFF07, IF 0xFF0F / IE 0xFFFF, rest → RamBus; cart-RAM window 0x6000–0x7FFF dropped).
+- `gb-core/src/cpu.rs` (~2500 lines — don't read it whole; `grep -n` for the arm/helper you need): `Cpu` owns `bus: Option<Box<dyn Bus>>`; `step(&mut self, bus: &mut dyn Bus) -> u32` returns cycles; `run(max_steps)` ticks the bus per step; reset PC=0x0100, AF=0x01B0, SP=0xFFFE. EI sets `ime_pending`, consumed at the next step's top. Only `todo!()` left: the 10 illegal bytes 0x08/0x10/0xD3/0xD9/0xDB/0xDD/0xE3/0xEB/0xED/0xFD.
+- `gb-core/src/timer.rs` — `Timer` (div/tima/tma/tac, `pub overflow`), `tick(cycles)`. `cartridge.rs` — `Header::parse`, `Mbc1` write/read (RAM-mode banking is a shortcut). `interrupts.rs` — `Interrupts { iflags, ienable }`, `IF_TIMER`; CPU dispatch not implemented (Phase 3).
 - `gb-cli/src/main.rs` — `--frames N <rom>` runs `RomBus` + `run(frames * 70_224)` and prints serial; `--screenshot` prints `not implemented`, exit 1 (evidence.sh tolerates only this message until the PPU lands).
 - `scripts/evidence.sh` + `evidence.min` (ratchet, currently `1`); `roms/` is git-ignored: cpu_instrs, instr_timing, dmg-acid2 (+ reference PNG), tobudx — never commit.
 - Docs: `GOAL.md`, `PLAN.md` (ordered increments), `NOTES.md` (append-only history), `ACCEPTANCE.md`. `TOOLS.md` is stale — ignore it.
@@ -32,8 +32,7 @@
 - PC advances at fetch (1-byte → +1, imm8 → +2, imm16 → +3); reset `cpu.pc = 0x0100` before every `step()` case in a multi-case test.
 - Recompute expected AF by hand; when an assert diff disagrees with your hand-derived trap list, trust the diff.
 - Reviewers reject changes whose tests encode wrong expectations (BIT mask 0x0030, SCF/CCF wiping Z, MBC1 bank 0→0) — a green `verify.sh` then locks in the bug.
-- CB reg field 0=B, 1=C, …, 6=(HL), 7=A: `RES 3,B` is 0x98 not 0x99, `RRC C` is 0x09; BIT/RES/SET need both a bit index `(sub>>3)&7` and a reg index `sub&7`.
-- CB BIT: Z = bit clear, H set, N cleared, C preserved.
+- CB: reg field 0=B, 1=C, …, 6=(HL), 7=A — `RES 3,B` is 0x98 not 0x99, `RRC C` is 0x09; BIT/RES/SET need both a bit index `(sub>>3)&7` and a reg index `sub&7`. BIT flags: Z = bit clear, H set, N cleared, C preserved.
 - LDH: `0xE0`/`0xF0` = port via imm8 (serial capture on `0xE0` writes to 0xFF01/0xFF02); `0xE2`/`0xF2` = port via C.
 - `todo!()`'s panic payload is `String`, not `&str` — downcast both in `exhaustive_dispatch`.
 - `cpu_instrs` never prints `Passed` — output is byte-identical at 200/1000/4000 frames (57 bytes); raising `--frames` changes nothing (interrupt dispatch is Phase 3). `instr_timing` prints `Failed #255` — remaining gap is timing accuracy (CB (HL)=12-vs-16 shortcut).
