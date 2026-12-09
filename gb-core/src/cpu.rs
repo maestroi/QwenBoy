@@ -658,7 +658,7 @@ impl Cpu {
                         (result as u16) << 8 | ((result == 0) as u16) << 7 | (carry as u16) << 4;
                 }
                 if sub & 7 == 6 {
-                    12
+                    16
                 } else {
                     8
                 }
