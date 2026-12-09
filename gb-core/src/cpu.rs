@@ -56,6 +56,13 @@ impl Cpu {
         self.bus = Some(bus);
     }
 
+    /// Press d-pad/button keys on the wired bus (DPAD_*/BTN_* masks, 1 = pressed).
+    pub fn set_keys(&mut self, dpad: u8, buttons: u8) {
+        let mut bus = self.bus.take().expect("set_keys() requires Cpu::new(bus)");
+        bus.set_keys(dpad, buttons);
+        self.bus = Some(bus);
+    }
+
     /// HALT wakes on a pending interrupt; with IME set the CPU dispatches it:
     /// push PC, jump to the vector (0x0040 + bit*8), clear the IF bit, IME off.
     fn poll_interrupts(&mut self, bus: &mut dyn Bus) {

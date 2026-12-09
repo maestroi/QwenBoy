@@ -18,6 +18,8 @@ pub trait Bus {
     fn read(&self, addr: u16) -> u8;
     fn write(&mut self, addr: u16, val: u8);
     fn tick(&mut self, _cycles: u32) {}
+    /// Press d-pad/button keys (DPAD_*/BTN_* masks, 1 = pressed); no-op without a joypad.
+    fn set_keys(&mut self, _dpad: u8, _buttons: u8) {}
 }
 
 /// RAM bus: 8 KB WRAM at 0xC000–0xDFFF (mirrored 0xA000–0xBFFF), 8 KB VRAM,
@@ -123,6 +125,11 @@ impl Bus for RomBus {
             self.interrupts.iflags |= IF_TIMER;
         }
     }
+
+    fn set_keys(&mut self, dpad: u8, buttons: u8) {
+        self.joypad.set_dpad(dpad);
+        self.joypad.set_buttons(buttons);
+    }
 }
 
 #[cfg(test)]
@@ -202,6 +209,16 @@ mod tests {
         assert_eq!(bus.read(0xFF00), 0xEF); // 0xC0 | 0x20 | 0x0F
         bus.write(0xFF00, 0x10); // buttons selected
         assert_eq!(bus.read(0xFF00), 0xDF); // 0xC0 | 0x10 | 0x0F
+    }
+
+    #[test]
+    fn set_keys_through_bus() {
+        let mut bus = RomBus::new(vec![], RamBus::new());
+        bus.write(0xFF00, 0x20); // d-pad selected (bit 4 low)
+        bus.set_keys(crate::joypad::DPAD_UP | crate::joypad::DPAD_LEFT, 0);
+        assert_eq!(bus.read(0xFF00), 0xE5); // 0xC0 | 0x20 | ~0x0A & 0x0F
+        bus.set_keys(0, crate::joypad::BTN_START); // buttons not selected: both masks drop out
+        assert_eq!(bus.read(0xFF00), 0xEF); // 0xC0 | 0x20 | 0x0F
     }
 
     #[test]

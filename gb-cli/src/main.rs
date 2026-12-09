@@ -12,8 +12,8 @@ fn main() {
             _ => rom = Some(arg),
         }
     }
-    // Parse `frame:key` lines into a per-frame key map (no replay yet — Phase 5 line 106).
-    let _script: std::collections::BTreeMap<u32, String> = match input {
+    // Parse `frame:key` lines into a per-frame (d-pad, buttons) key-mask map.
+    let script: std::collections::BTreeMap<u32, (u8, u8)> = match input {
         Some(path) => {
             let text = match std::fs::read_to_string(&path) {
                 Ok(t) => t,
@@ -42,7 +42,14 @@ fn main() {
                         std::process::exit(1);
                     }
                 };
-                map.insert(frame, key.trim().to_string());
+                let (dpad, buttons) = match key_mask(key.trim()) {
+                    Some(m) => m,
+                    None => {
+                        eprintln!("{path}:{}: unknown key {key:?}", i + 1);
+                        std::process::exit(1);
+                    }
+                };
+                map.insert(frame, (dpad, buttons));
             }
             map
         }
@@ -66,7 +73,13 @@ fn main() {
         bytes,
         gb_core::bus::RamBus::new(),
     ));
-    cpu.run(frames as u64 * 70_224);
+    // Per-frame replay: press this frame's scripted keys, then run one frame's steps.
+    for frame in 0..frames {
+        if let Some(&(dpad, buttons)) = script.get(&frame) {
+            cpu.set_keys(dpad, buttons); // press-and-hold: keys persist until a later line changes them
+        }
+        cpu.run(70_224);
+    }
     println!("{}", String::from_utf8_lossy(&cpu.serial));
     if let Some(path) = screenshot {
         // PPU is not bus-wired yet: solid BGP colour for any ROM (Phase 4 lines below do real rendering).
@@ -81,4 +94,20 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+/// Scripted key name → (d-pad, buttons) mask; `None` if the name is unknown.
+fn key_mask(name: &str) -> Option<(u8, u8)> {
+    use gb_core::joypad as j;
+    Some(match name.to_ascii_lowercase().as_str() {
+        "up" => (j::DPAD_UP, 0),
+        "down" => (j::DPAD_DOWN, 0),
+        "left" => (j::DPAD_LEFT, 0),
+        "right" => (j::DPAD_RIGHT, 0),
+        "b" => (0, j::BTN_B),
+        "a" => (0, j::BTN_A),
+        "select" => (0, j::BTN_SELECT),
+        "start" => (0, j::BTN_START),
+        _ => return None,
+    })
 }
