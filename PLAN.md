@@ -134,7 +134,8 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 ## Phase 7 — Audio (GOAL step 7, last; accuracy not required)
 
-- [ ] `gb-core/src/apu.rs`: two square channels — frequency timer (`pub mod apu;` in lib.rs; freq bits → period). (verify: unit test — freq bits → period math)
+- [ ] `gb-core/src/apu.rs` skeleton (split — new file + lib.rs wiring + timer logic + test was more than one focused change): new `gb-core/src/apu.rs` with `pub struct Apu` holding the two square channels (fields only, no timer logic yet) + the one-line `pub mod apu;` in `gb-core/src/lib.rs`. (verify: `cargo build -p gb-core` compiles)
+- [ ] `gb-core/src/apu.rs`: frequency timer — freq bits → period on both channels. (verify: unit test — freq bits → period math)
 - [ ] `gb-core/src/apu.rs`: length timer — length expiry gates the channel. (verify: unit test — length math)
 - [ ] `gb-core/src/apu.rs`: volume control — per-channel volume envelope (initial volume + sweep per period, reload on trigger). (verify: unit test — envelope math)
 - [ ] `gb-core/src/apu.rs`: `sample()` returns i16 mix of the channels. (verify: unit test)
