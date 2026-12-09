@@ -32,6 +32,29 @@ impl Header {
     }
 }
 
+/// MBC1 bank registers, decoded from writes to the 0x0000–0x5FFF window.
+#[derive(Default)]
+pub struct Mbc1 {
+    /// 0x0000–0x1FFF: 0x0A enables RAM, anything else disables it.
+    pub ram_enabled: bool,
+    /// 0x2000–0x3FFF: low 5 bits of the ROM bank (0 selects bank 1, see mapping).
+    pub rom_bank_low: u8,
+    /// 0x4000–0x5FFF: upper 2 bits of the ROM/RAM bank select.
+    pub ram_bank_high: u8,
+}
+
+impl Mbc1 {
+    /// Decode one cartridge-window write; addresses outside 0x0000–0x5FFF are ignored.
+    pub fn write(&mut self, addr: u16, val: u8) {
+        match addr {
+            0x0000..=0x1FFF => self.ram_enabled = val & 0x0F == 0x0A,
+            0x2000..=0x3FFF => self.rom_bank_low = val & 0x1F,
+            0x4000..=0x5FFF => self.ram_bank_high = val & 0x03,
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,5 +93,41 @@ mod tests {
         assert_eq!(h.cart_type, 0);
         assert_eq!(h.rom_size, 32_768);
         assert_eq!(h.ram_size, 0);
+    }
+
+    #[test]
+    fn mbc1_write_decode() {
+        let mut mbc = Mbc1::default();
+        // RAM enable: only 0x0A in the low nibble turns RAM on.
+        mbc.write(0x0000, 0x00);
+        assert!(!mbc.ram_enabled);
+        mbc.write(0x1FFF, 0x0A);
+        assert!(mbc.ram_enabled);
+        mbc.write(0x0000, 0x0B);
+        assert!(!mbc.ram_enabled);
+
+        // ROM bank low bits: high bits ignored, 0x00 legal (maps to bank 1).
+        mbc.write(0x2000, 0x00);
+        assert_eq!(mbc.rom_bank_low, 0);
+        mbc.write(0x3FFF, 0xFF);
+        assert_eq!(mbc.rom_bank_low, 0x1F);
+        mbc.write(0x2000, 0x41);
+        assert_eq!(mbc.rom_bank_low, 0x01);
+
+        // RAM/ROM bank high bits: only 2 bits kept.
+        mbc.write(0x4000, 0x00);
+        assert_eq!(mbc.ram_bank_high, 0);
+        mbc.write(0x5FFF, 0xFF);
+        assert_eq!(mbc.ram_bank_high, 0x03);
+        mbc.write(0x4000, 0x04);
+        assert_eq!(mbc.ram_bank_high, 0x00);
+
+        // Writes outside the window change nothing.
+        mbc.write(0x0000, 0x0A);
+        mbc.write(0x6000, 0x0F);
+        mbc.write(0x7FFF, 0x1F);
+        assert!(mbc.ram_enabled);
+        assert_eq!(mbc.rom_bank_low, 0x01);
+        assert_eq!(mbc.ram_bank_high, 0x00);
     }
 }
