@@ -53,6 +53,23 @@ impl Mbc1 {
             _ => {}
         }
     }
+
+    /// Map a ROM read through the bank registers; out-of-range reads as 0xFF.
+    /// RAM mode (ram_bank_high != 0) is ignored here — flagged for a later increment.
+    pub fn read(&self, addr: u16, rom: &[u8]) -> u8 {
+        match addr {
+            0x0000..=0x3FFF => rom.get(addr as usize).copied().unwrap_or(0xFF),
+            0x4000..=0x7FFF => {
+                let bank = (self.rom_bank_low as u16) | ((self.ram_bank_high as u16) << 5);
+                // Bank 0 is not selectable in the switchable window: 0 selects bank 1.
+                let bank = if bank == 0 { 1 } else { bank };
+                rom.get(((bank << 14) | (addr & 0x3FFF)) as usize)
+                    .copied()
+                    .unwrap_or(0xFF)
+            }
+            _ => 0xFF,
+        }
+    }
 }
 
 #[cfg(test)]
