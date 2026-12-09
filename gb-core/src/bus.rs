@@ -1,4 +1,15 @@
+use crate::cartridge::Mbc1;
 use crate::timer::Timer;
+
+/// DMG memory map regions. Unhandled addresses read 0xFF (floating bus) and drop writes.
+pub const CART_START: u16 = 0x0000;
+pub const CART_END: u16 = 0x7FFF;
+pub const VRAM_START: u16 = 0x8000;
+pub const VRAM_END: u16 = 0x9FFF;
+pub const IO_START: u16 = 0xFF00;
+pub const IO_END: u16 = 0xFF7F;
+pub const HRAM_START: u16 = 0xFF80;
+pub const HRAM_END: u16 = 0xFFFE;
 
 /// Address bus: byte reads/writes by address.
 pub trait Bus {
@@ -7,15 +18,21 @@ pub trait Bus {
     fn tick(&mut self, _cycles: u32) {}
 }
 
-/// Test bus: 8 KB RAM at 0xC000–0xDFFF, mirrored at 0xA000–0xBFFF.
-/// Everything else is stubbed.
+/// RAM bus: 8 KB WRAM at 0xC000–0xDFFF (mirrored 0xA000–0xBFFF), 8 KB VRAM,
+/// 128 B HRAM. OAM/IO stubbed; cart handled by [`RomBus`].
 pub struct RamBus {
     ram: [u8; 0x2000],
+    vram: [u8; 0x2000],
+    hram: [u8; 0x80],
 }
 
 impl RamBus {
     pub fn new() -> Self {
-        Self { ram: [0; 0x2000] }
+        Self {
+            ram: [0; 0x2000],
+            vram: [0; 0x2000],
+            hram: [0; 0x80],
+        }
     }
 }
 
@@ -29,25 +46,32 @@ impl Bus for RamBus {
     fn read(&self, addr: u16) -> u8 {
         match addr {
             0xA000..=0xDFFF => self.ram[(addr.wrapping_sub(0xA000)) as usize & 0x1FFF],
-            // stub: OAM/VRAM-ish region reads as floating-bus 0xFF
+            VRAM_START..=VRAM_END => self.vram[(addr.wrapping_sub(VRAM_START)) as usize],
+            HRAM_START..=HRAM_END => self.hram[(addr.wrapping_sub(HRAM_START)) as usize],
+            // stub: OAM-ish region reads as floating-bus 0xFF
             0xFD00..=0xFE00 => 0xFF,
             _ => 0xFF,
         }
     }
 
     fn write(&mut self, addr: u16, val: u8) {
-        // stub: writes outside RAM (OAM/VRAM/IO) are dropped
-        if let 0xA000..=0xDFFF = addr {
-            self.ram[(addr.wrapping_sub(0xA000)) as usize & 0x1FFF] = val;
+        match addr {
+            0xA000..=0xDFFF => self.ram[(addr.wrapping_sub(0xA000)) as usize & 0x1FFF] = val,
+            VRAM_START..=VRAM_END => self.vram[(addr.wrapping_sub(VRAM_START)) as usize] = val,
+            HRAM_START..=HRAM_END => self.hram[(addr.wrapping_sub(HRAM_START)) as usize] = val,
+            // stub: OAM/IO writes are dropped
+            _ => {}
         }
     }
 }
 
-/// ROM + RAM bus: cart reads 0x0000–0x7FFF, everything else delegates to RamBus.
+/// ROM + RAM bus: cart reads 0x0000–0x7FFF through the MBC1 bank mapping,
+/// timer at 0xFF04–0xFF07, everything else delegates to RamBus.
 pub struct RomBus {
     rom: Vec<u8>,
     ram: RamBus,
     timer: Timer,
+    mbc: Mbc1,
 }
 
 impl RomBus {
@@ -56,6 +80,7 @@ impl RomBus {
             rom,
             ram,
             timer: Timer::default(),
+            mbc: Mbc1::default(),
         }
     }
 }
@@ -63,7 +88,7 @@ impl RomBus {
 impl Bus for RomBus {
     fn read(&self, addr: u16) -> u8 {
         match addr {
-            0x0000..=0x7FFF => self.rom.get(addr as usize).copied().unwrap_or(0xFF),
+            CART_START..=CART_END => self.mbc.read(addr, &self.rom),
             0xFF04..=0xFF07 => self.timer.read(addr as u8),
             _ => self.ram.read(addr),
         }
@@ -71,8 +96,9 @@ impl Bus for RomBus {
 
     fn write(&mut self, addr: u16, val: u8) {
         match addr {
-            // cart writes dropped (no MBC yet)
-            0x0000..=0x7FFF => {}
+            CART_START..=0x5FFF => self.mbc.write(addr, val),
+            // 0x6000–0x7FFF: cartridge-RAM window — MBC1 cart RAM not implemented yet, dropped.
+            0x6000..=CART_END => {}
             0xFF04..=0xFF07 => self.timer.write(addr as u8, val),
             _ => self.ram.write(addr, val),
         }
@@ -125,6 +151,33 @@ mod tests {
         assert_eq!(bus.read(0xFF05), 0x01); // TIMA incremented once
         bus.write(0xFF04, 0x00);
         assert_eq!(bus.read(0xFF04), 0x00); // DIV write clears DIV
+    }
+
+    #[test]
+    fn cart_reads_banked_via_bus() {
+        // Fake 2-bank ROM (32 KiB): every byte equals its bank number.
+        let rom: Vec<u8> = (0..2).flat_map(|b| vec![b as u8; 0x4000]).collect();
+        let mut bus = RomBus::new(rom, RamBus::new());
+        // Boot: the switchable window serves bank 1 (low bits 0 select bank 1).
+        assert_eq!(bus.read(0x4000), 1);
+        assert_eq!(bus.read(0x0100), 0); // fixed window stays bank 0
+        bus.write(0x2000, 1);
+        assert_eq!(bus.read(0x7FFF), 1); // same bank, other offset
+        bus.write(0x2000, 2); // bank 2 is past the end of a 32 KiB ROM
+        assert_eq!(bus.read(0x4000), 0xFF);
+    }
+
+    #[test]
+    fn memory_map_regions() {
+        let mut bus = RomBus::new(vec![], RamBus::new());
+        bus.write(0x8000, 0xAB); // VRAM kept
+        assert_eq!(bus.read(0x8000), 0xAB);
+        bus.write(0x9FFF, 0xCD);
+        assert_eq!(bus.read(0x9FFF), 0xCD);
+        bus.write(0xFF80, 0x55); // HRAM kept
+        assert_eq!(bus.read(0xFF80), 0x55);
+        bus.write(IO_START, 0x42); // IO: dropped (only the timer has registers)
+        assert_eq!(bus.read(IO_START), 0xFF);
     }
 
     #[test]
