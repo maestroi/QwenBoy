@@ -101,7 +101,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 ## Phase 5 — Joypad (GOAL step 5)
 
-- [ ] Joypad: P1 @0xFF00 select (buttons vs d-pad) + key matrix read. (verify: unit test select/read)
+- [x] Joypad: P1 @0xFF00 select (buttons vs d-pad) + key matrix read. (verify: unit test select/read) — done: new `gb-core/src/joypad.rs` (Joypad: select byte + d-pad/button masks, active-low read) wired into `RomBus` 0xFF00; tests `select_read` + `joypad_wired_through_bus`; `memory_map_regions` dropped-IO probe moved to 0xFF10.
 - [ ] `gb-cli` accepts a scripted input file: `--input FILE` argument, read and parse `frame:key` lines into a per-frame key map (main.rs only; no replay yet). (verify: `cargo build -p gb-cli` compiles)
 - [ ] Drive the emulator from the parsed script: per-frame run loop applying each frame's keys. (verify: CLI replay drives a test pattern)
 

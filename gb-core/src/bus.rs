@@ -1,5 +1,6 @@
 use crate::cartridge::Mbc1;
 use crate::interrupts::{Interrupts, IF_TIMER};
+use crate::joypad::Joypad;
 use crate::timer::Timer;
 
 /// DMG memory map regions. Unhandled addresses read 0xFF (floating bus) and drop writes.
@@ -67,10 +68,11 @@ impl Bus for RamBus {
 }
 
 /// ROM + RAM bus: cart reads 0x0000–0x7FFF through the MBC1 bank mapping,
-/// timer at 0xFF04–0xFF07, everything else delegates to RamBus.
+/// joypad at 0xFF00, timer at 0xFF04–0xFF07, everything else delegates to RamBus.
 pub struct RomBus {
     rom: Vec<u8>,
     ram: RamBus,
+    joypad: Joypad,
     timer: Timer,
     mbc: Mbc1,
     interrupts: Interrupts,
@@ -81,6 +83,7 @@ impl RomBus {
         Self {
             rom,
             ram,
+            joypad: Joypad::default(),
             timer: Timer::default(),
             mbc: Mbc1::default(),
             interrupts: Interrupts::default(),
@@ -92,6 +95,7 @@ impl Bus for RomBus {
     fn read(&self, addr: u16) -> u8 {
         match addr {
             CART_START..=CART_END => self.mbc.read(addr, &self.rom),
+            0xFF00 => self.joypad.read(),
             0xFF04..=0xFF07 => self.timer.read(addr as u8),
             0xFF0F => self.interrupts.iflags,
             0xFFFF => self.interrupts.ienable,
@@ -104,6 +108,7 @@ impl Bus for RomBus {
             CART_START..=0x5FFF => self.mbc.write(addr, val),
             // 0x6000–0x7FFF: cartridge-RAM window — MBC1 cart RAM not implemented yet, dropped.
             0x6000..=CART_END => {}
+            0xFF00 => self.joypad.write(val),
             0xFF04..=0xFF07 => self.timer.write(addr as u8, val),
             0xFF0F => self.interrupts.iflags = val & 0x1F,
             0xFFFF => self.interrupts.ienable = val & 0x1F,
@@ -190,6 +195,16 @@ mod tests {
     }
 
     #[test]
+    fn joypad_wired_through_bus() {
+        let mut bus = RomBus::new(vec![], RamBus::new());
+        assert_eq!(bus.read(0xFF00), 0xCF); // reset: select 0, both groups selected, nothing pressed
+        bus.write(0xFF00, 0x20); // d-pad selected
+        assert_eq!(bus.read(0xFF00), 0xEF); // 0xC0 | 0x20 | 0x0F
+        bus.write(0xFF00, 0x10); // buttons selected
+        assert_eq!(bus.read(0xFF00), 0xDF); // 0xC0 | 0x10 | 0x0F
+    }
+
+    #[test]
     fn cart_reads_banked_via_bus() {
         // Fake 2-bank ROM (32 KiB): every byte equals its bank number.
         let rom: Vec<u8> = (0..2).flat_map(|b| vec![b as u8; 0x4000]).collect();
@@ -212,8 +227,8 @@ mod tests {
         assert_eq!(bus.read(0x9FFF), 0xCD);
         bus.write(0xFF80, 0x55); // HRAM kept
         assert_eq!(bus.read(0xFF80), 0x55);
-        bus.write(IO_START, 0x42); // IO: dropped (only the timer has registers)
-        assert_eq!(bus.read(IO_START), 0xFF);
+        bus.write(0xFF10, 0x42); // unhandled IO: dropped
+        assert_eq!(bus.read(0xFF10), 0xFF);
     }
 
     #[test]
