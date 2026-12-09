@@ -1,18 +1,18 @@
 # LESSONS — qwenboy playbook
 
 ## Where things live
-- Workspace root `Cargo.toml`: `gb-core` (lib) + `gb-cli` (bin); `gb-core/src/lib.rs` declares `bus`, `cartridge`, `cpu`, `timer`.
-- `gb-core/src/bus.rs` — `Bus` trait (`read`/`write`/`tick`), `RamBus` (RAM 0xA000–0xDFFF mirrored `& 0x1FFF`, VRAM, HRAM; OAM/IO stubs read 0xFF / drop writes), `RomBus` (cart 0x0000–0x7FFF via `Mbc1`, timer 0xFF04–0xFF07, rest → RamBus; cart-RAM window 0x6000–0x7FFF dropped).
-- `gb-core/src/cpu.rs` (~2500 lines — don't read it whole; `grep -n` for the arm/helper you need): `Cpu` owns `bus: Option<Box<dyn Bus>>`; `step(&mut self, bus: &mut dyn Bus) -> u32` cycles; `run(max_steps)` ticks the bus per step; reset PC=0x0100, AF=0x01B0, SP=0xFFFE. Only `todo!()` left: the 10 illegal bytes 0x08/0x10/0xD3/0xD9/0xDB/0xDD/0xE3/0xEB/0xED/0xFD.
-- `gb-core/src/timer.rs` — `Timer` (div/tima/tma/tac, `pub overflow`), `tick(cycles)`. `gb-core/src/cartridge.rs` — `Header::parse`, `Mbc1` write/read (wired into `RomBus`; RAM-mode banking is still a shortcut).
-- `gb-cli/src/main.rs` — `--frames N <rom>` runs `RomBus` + `run(frames * 70_224)` and prints serial; `--screenshot` still prints `not implemented`, exit 1 (stopgap: evidence.sh tolerates only this message until the PPU lands).
+- Workspace root `Cargo.toml`: `gb-core` (lib) + `gb-cli` (bin); `gb-core/src/lib.rs` declares `bus`, `cartridge`, `cpu`, `interrupts`, `timer`.
+- `gb-core/src/bus.rs` — `Bus` trait (`read`/`write`/`tick`), `RamBus` (RAM 0xA000–0xDFFF mirrored `& 0x1FFF`, VRAM, HRAM; OAM/IO stubs read 0xFF / drop writes), `RomBus` (cart 0x0000–0x7FFF via `Mbc1`, timer 0xFF04–0xFF07, IF 0xFF0F / IE 0xFFFF, rest → RamBus; cart-RAM window 0x6000–0x7FFF dropped).
+- `gb-core/src/cpu.rs` (~2500 lines — don't read it whole; `grep -n` for the arm/helper you need): `Cpu` owns `bus: Option<Box<dyn Bus>>`; `step(&mut self, bus: &mut dyn Bus) -> u32` returns cycles; `run(max_steps)` ticks the bus per step; reset PC=0x0100, AF=0x01B0, SP=0xFFFE. Only `todo!()` left: the 10 illegal bytes 0x08/0x10/0xD3/0xD9/0xDB/0xDD/0xE3/0xEB/0xED/0xFD.
+- `gb-core/src/timer.rs` — `Timer` (div/tima/tma/tac, `pub overflow`), `tick(cycles)`. `gb-core/src/cartridge.rs` — `Header::parse`, `Mbc1` write/read (RAM-mode banking is a shortcut). `gb-core/src/interrupts.rs` — `Interrupts { iflags, ienable }`, `IF_TIMER`; CPU dispatch not implemented (Phase 3).
+- `gb-cli/src/main.rs` — `--frames N <rom>` runs `RomBus` + `run(frames * 70_224)` and prints serial; `--screenshot` prints `not implemented`, exit 1 (evidence.sh tolerates only this message until the PPU lands).
 - `scripts/evidence.sh` + `evidence.min` (ratchet, currently `1`); `roms/` is git-ignored: cpu_instrs, instr_timing, dmg-acid2 (+ reference PNG), tobudx — never commit.
 - Docs: `GOAL.md`, `PLAN.md` (ordered increments), `NOTES.md` (append-only history), `ACCEPTANCE.md`. `TOOLS.md` is stale — ignore it.
 
 ## Commands that work
 - `./verify.sh` — the gate: build → test → `fmt --check` → `clippy -D warnings` → evidence.sh; expect `skipped: gb-cli not implemented yet` + `verify: OK`, exit 0, until the PPU lands.
 - `cargo test -p gb-core [name]`, `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, `cargo build --all-targets`.
-- ROM runs need `--release`: `cargo run -q --release -p gb-cli -- --frames 1000 roms/cpu_instrs.gb` — debug mode times out; release does ~40M steps/s (1000 frames ≈ 0.6 s).
+- ROM runs need `--release`: `cargo run -q --release -p gb-cli -- --frames 1000 roms/cpu_instrs.gb` — debug mode times out; release does ~40M steps/s.
 
 ## Conventions
 - Work `PLAN.md` one small increment at a time — bundled increments time out (the 23-opcode batch, the gb-cli boot, milestone runs).
@@ -23,7 +23,7 @@
 ## Mistakes and dead ends
 - Never `git add -A`: `target/` is tracked. Every `.rs` must end with a newline or `cargo fmt --check` fails — run `cargo fmt --all` before verifying.
 - clippy `-D warnings`: two-arm `match` → `if let` (`single_match`); or-patterns avoid `match_same_arms`; SWAP must be `rotate_right(4)`; a bare literal or-pattern arm can't bind (E0425) — use `opcode` or `op @ (...)`; `#[derive(Default)]` avoids `new_without_default`.
-- A is the HIGH byte of `af`: `af as u8` is the flag byte; flag rewrites keep A via `af & 0xFF80` (`0x0080` drops A, `0xFF00` drops Z). Reset AF=0x01B0 sets Z/H/C — never assert "no flags" at reset.
+- A is the HIGH byte of `af`: `af as u8` is the flag byte. Flag rewrites keep A+Z via `0xFF80` (`0x0080` drops A, `0xFF00` drops Z) — SCF/CCF/CPL keep Z; CCF must read OLD C via `flag_c()`. Reset AF=0x01B0 sets Z/H/C — never assert "no flags" at reset.
 - Pair index 3 is AF in `get_rr`/`set_rr` but SP in `get_rr_sp` — pick the helper that matches.
 - Never double-borrow `self` across a bus read (`self.set_r(i, self.imm8(bus))` won't compile) — read the operand into a local; `run()` takes/restores `self.bus` for the same reason.
 - RET/CALL/RST read the stack *from* SP (lo@SP, hi@SP+1) — tests place the top at SP=0xFFFC, not 0xFFFE.
@@ -33,8 +33,8 @@
 - Recompute expected AF by hand; when an assert diff disagrees with your hand-derived trap list, trust the diff.
 - Reviewers reject changes whose tests encode wrong expectations (BIT mask 0x0030, SCF/CCF wiping Z, MBC1 bank 0→0) — a green `verify.sh` then locks in the bug.
 - CB reg field 0=B, 1=C, …, 6=(HL), 7=A: `RES 3,B` is 0x98 not 0x99, `RRC C` is 0x09; BIT/RES/SET need both a bit index `(sub>>3)&7` and a reg index `sub&7`.
-- CB BIT: Z = bit clear, H set, N cleared, C preserved. SCF/CCF/CPL keep Z (mask `0xFF80`); CCF must read OLD C via `flag_c()` before rewriting.
+- CB BIT: Z = bit clear, H set, N cleared, C preserved.
 - LDH: `0xE0`/`0xF0` = port via imm8 (serial capture on `0xE0` writes to 0xFF01/0xFF02); `0xE2`/`0xF2` = port via C.
 - `todo!()`'s panic payload is `String`, not `&str` — downcast both in `exhaustive_dispatch`.
-- `cpu_instrs` never prints `Passed` — output is byte-identical at 200/1000/4000 frames (57 bytes); raising `--frames` changes nothing (interrupts are Phase 3). `instr_timing` prints `Failed #255` — remaining gap is timing accuracy (CB (HL)=12-vs-16 shortcut).
+- `cpu_instrs` never prints `Passed` — output is byte-identical at 200/1000/4000 frames (57 bytes); raising `--frames` changes nothing (interrupt dispatch is Phase 3). `instr_timing` prints `Failed #255` — remaining gap is timing accuracy (CB (HL)=12-vs-16 shortcut).
 - MBC1 switchable bank: remap bank 0→1 before `<< 14` (boot `rom_bank_low=0` must read bank 1).
