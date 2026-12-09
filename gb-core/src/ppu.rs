@@ -23,6 +23,7 @@ pub struct Ppu {
     pub lyc: u8,  // 0xFF45 LYC compare
     pub wy: u8,   // 0xFF4A window Y
     pub wx: u8,   // 0xFF4B window X
+    pub wly: u8,  // internal window line counter (not an IO register)
     pub bgp: u8,  // 0xFF47 BG palette
     pub obp0: u8, // 0xFF48 OBJ palette 0
     pub obp1: u8, // 0xFF49 OBJ palette 1
@@ -42,6 +43,7 @@ impl Default for Ppu {
             lyc: 0,
             wy: 0,
             wx: 0,
+            wly: 0,
             bgp: 0,
             obp0: 0,
             obp1: 0,
@@ -150,9 +152,12 @@ impl Ppu {
         }
     }
 
-    /// BG layer: 32×32 tilemap (LCDC bit 3: 0 = 0x9800, 1 = 0x9C00) indexes
+    /// BG layer: 32×32 tilemap (LCDC bit 4: 0 = 0x9800, 1 = 0x9C00) indexes
     /// tiles fetched through `read`; SCX/SCY scroll the map, each pixel goes
-    /// through BGP. LCDC bit 0 clear = BG off (DMG: white).
+    /// through BGP. LCDC bit 0 clear = BG off (DMG: white). When LCDC bit 5
+    /// (window enable) is set and `ly >= wy`, the window replaces BG for
+    /// `x >= wx - 7`, using its own map (bit 6) and the internal `wly` counter,
+    /// which increments once per line the window was rendered.
     pub fn render_bg(&mut self, read: impl Fn(u16) -> u8) {
         if !self.bg_enable() {
             for px in self.frame.iter_mut() {
@@ -165,17 +170,35 @@ impl Ppu {
         } else {
             0x9800u16
         };
+        let win_base = if self.window_map_9c00() {
+            0x9C00u16
+        } else {
+            0x9800u16
+        };
+        // WX includes a 7px offset: WX=7 → window starts at screen x=0.
+        let win_x_start = self.wx.saturating_sub(7) as usize;
         for y in 0..HEIGHT {
+            let window_line = self.window_enable() && y as u8 >= self.wy;
             for x in 0..WIDTH {
-                let map_y = (y as u16 + u16::from(self.scy)) & 255;
-                let map_x = (x as u16 + u16::from(self.scx)) & 255;
-                let entry = map_base + (map_y / 8) * 32 + (map_x / 8);
+                let (base, map_y, map_x) = if window_line && x >= win_x_start {
+                    (win_base, self.wly as u16, (x - win_x_start) as u16)
+                } else {
+                    (
+                        map_base,
+                        (y as u16 + u16::from(self.scy)) & 255,
+                        (x as u16 + u16::from(self.scx)) & 255,
+                    )
+                };
+                let entry = base + (map_y / 8) * 32 + (map_x / 8);
                 let pixels = self.fetch_tile_row(read(entry), (map_y % 8) as u8, &read);
                 self.set_pixel(
                     x,
                     y,
                     self.palette_color(self.bgp, pixels[(map_x % 8) as usize]),
                 );
+            }
+            if window_line && win_x_start < WIDTH {
+                self.wly = self.wly.wrapping_add(1);
             }
         }
     }
@@ -406,5 +429,50 @@ mod tests {
         ppu.set_pixel(159, 143, [0x31, 0x83, 0x26]);
         assert_eq!(ppu.pixel(159, 143), [0x31, 0x83, 0x26]);
         assert_eq!(ppu.pixel(158, 143), [0, 0, 0]);
+    }
+
+    #[test]
+    fn render_window() {
+        // Fake VRAM: tile 1 = all colour 1 (0x55), tile 2 = all colour 2 (0xAA).
+        // BG map @0x9800 all tile 1; window map @0x9C00 all tile 2.
+        let mut vram = vec![0u8; 0x2000];
+        for r in 0..8 {
+            vram[0x10 + r * 2] = 0x55;
+            vram[0x11 + r * 2] = 0x55;
+            vram[0x20 + r * 2] = 0xAA;
+            vram[0x21 + r * 2] = 0xAA;
+        }
+        for i in 0..1024 {
+            vram[0x1800 + i] = 1; // BG map
+            vram[0x1C00 + i] = 2; // window map
+        }
+        let read = |addr: u16| vram[(addr - 0x8000) as usize];
+        // BGP 0xE4: colour 1 → grey 170, colour 2 → dark 85.
+        // lcdc 0x69 = bit 6 window map 0x9C00 + bit 5 window enable + bit 3
+        // unsigned tiles + bit 0 bg; wy=80, wx=87 → window from x=80.
+        let mut ppu = Ppu {
+            lcdc: 0x69,
+            bgp: 0xE4,
+            wy: 80,
+            wx: 87,
+            ..Default::default()
+        };
+        ppu.render_bg(read);
+        assert_eq!(ppu.pixel(0, 0), [170, 170, 170]); // BG above window line
+        assert_eq!(ppu.pixel(79, 80), [170, 170, 170]); // BG left of WX
+        assert_eq!(ppu.pixel(80, 80), [85, 85, 85]); // window tile 2
+        assert_eq!(ppu.pixel(159, 143), [85, 85, 85]);
+        assert_eq!(ppu.wly, 64); // lines 80..=143 rendered the window
+                                 // Window disabled: tile 2 map unused, counter stays 0.
+        let mut ppu = Ppu {
+            lcdc: 0x09,
+            bgp: 0xE4,
+            wy: 80,
+            wx: 87,
+            ..Default::default()
+        };
+        ppu.render_bg(read);
+        assert_eq!(ppu.pixel(80, 80), [170, 170, 170]);
+        assert_eq!(ppu.wly, 0);
     }
 }
