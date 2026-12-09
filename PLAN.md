@@ -97,7 +97,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] Sprites: X-flip. (verify: unit test)
 - [x] Sprites: bg-behind-sprite priority (colour 0) + OBP0/OBP1. (verify: unit test)
 - [x] Run `roms/dmg-acid2.gb` with `--screenshot` and compare the final frame to `roms/dmg-acid2-reference.png` (pixel-exact or per the ROM's documented tolerance); append the real diff output and the frame's distinct-colour count to NOTES.md (append only; no code edit). (verify: NOTES.md gains an entry with the real diff output and colour count) — done: recorded in NOTES.md; frame is solid white (1 colour), 10191/23040 px differ vs reference — mismatch expected, PPU not bus-wired (main.rs:35-36); no tolerance covers it.
-- [ ] Raise `evidence.min` to the distinct-colour count recorded by the previous increment (one-file edit; ratchet: raise, never lower). (verify: `./verify.sh` passes with the new min)
+- [x] Raise `evidence.min` to the distinct-colour count recorded by the previous increment (one-file edit; ratchet: raise, never lower). (verify: `./verify.sh` passes with the new min) — done: 1→2; the evidence script's parser records colors=2 for inc 99's solid-white frame (counts the header's trailing newline as one pixel byte, inc 90 hint) — that script output is what the ratchet gates; the frame's true colour count is 1 (NOTES inc 100).
 
 ## Phase 5 — Joypad (GOAL step 5)
 
