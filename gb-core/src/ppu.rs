@@ -3,6 +3,13 @@
 pub type Rgb = [u8; 3];
 pub const WIDTH: usize = 160;
 pub const HEIGHT: usize = 144;
+pub const DOTS_PER_LINE: u16 = 456;
+pub const VBLANK_LINES: u8 = 10;
+/// STAT mode values: 0 vblank, 1 pixel, 2 OAM, 3 pixel transfer (VRAM fetch).
+pub const MODE_VBLANK: u8 = 0;
+pub const MODE_PIXEL: u8 = 1;
+pub const MODE_OAM: u8 = 2;
+pub const MODE_PIXEL_TRANSFER: u8 = 3;
 
 pub struct Ppu {
     // PPU registers (IO 0xFF40–0xFF4B)
@@ -11,6 +18,8 @@ pub struct Ppu {
     pub scy: u8,  // 0xFF42 scroll Y
     pub scx: u8,  // 0xFF43 scroll X
     pub ly: u8,   // 0xFF44 current scanline
+    pub dot: u16, // dots into the current scanline (drives the STAT machine)
+    pub mode: u8, // STAT bits 0–1
     pub lyc: u8,  // 0xFF45 LYC compare
     pub wy: u8,   // 0xFF4A window Y
     pub wx: u8,   // 0xFF4B window X
@@ -28,6 +37,8 @@ impl Default for Ppu {
             scy: 0,
             scx: 0,
             ly: 0,
+            dot: 0,
+            mode: MODE_OAM,
             lyc: 0,
             wy: 0,
             wx: 0,
@@ -40,6 +51,28 @@ impl Default for Ppu {
 }
 
 impl Ppu {
+    /// Advance one dot: modes cycle 2 (OAM) → 3 (pixel transfer) → 1, and the
+    /// last 10 lines are vblank (mode 0). STAT bits 0–1 track the mode.
+    pub fn tick(&mut self) {
+        self.dot = (self.dot + 1) % DOTS_PER_LINE;
+        if self.dot == 0 {
+            self.ly = if self.ly + 1 >= HEIGHT as u8 + VBLANK_LINES {
+                0
+            } else {
+                self.ly + 1
+            };
+        }
+        self.mode = if self.ly >= HEIGHT as u8 {
+            MODE_VBLANK
+        } else if self.dot < 80 {
+            MODE_OAM
+        } else if self.dot < 160 {
+            MODE_PIXEL_TRANSFER
+        } else {
+            MODE_PIXEL
+        };
+        self.stat = (self.stat & 0xFC) | self.mode;
+    }
     // LCDC bit decode (bit 7..0)
     pub fn lcd_on(&self) -> bool {
         self.lcdc & 0x80 != 0
@@ -112,6 +145,37 @@ mod tests {
         );
         let ppu = Ppu::default();
         assert!(!ppu.lcd_on());
+    }
+
+    #[test]
+    fn stat_mode_machine() {
+        let mut ppu = Ppu::default();
+        assert_eq!((ppu.ly, ppu.dot, ppu.mode), (0, 0, MODE_OAM));
+        for _ in 0..79 {
+            ppu.tick();
+        }
+        assert_eq!((ppu.dot, ppu.mode), (79, MODE_OAM));
+        ppu.tick(); // dot 80: OAM scan done
+        assert_eq!((ppu.dot, ppu.mode), (80, MODE_PIXEL_TRANSFER));
+        for _ in 0..80 {
+            ppu.tick();
+        }
+        assert_eq!((ppu.dot, ppu.mode), (160, MODE_PIXEL));
+        for _ in 0..(DOTS_PER_LINE - 160) {
+            ppu.tick(); // line boundary -> next scanline, OAM again
+        }
+        assert_eq!((ppu.ly, ppu.dot, ppu.mode), (1, 0, MODE_OAM));
+        assert_eq!(ppu.stat & 0x03, MODE_OAM);
+
+        // End of the visible screen: mode 0 for the 10 vblank lines, then wrap.
+        for _ in 0..((HEIGHT as u16 - 1) * DOTS_PER_LINE) {
+            ppu.tick();
+        }
+        assert_eq!((ppu.ly, ppu.mode), (HEIGHT as u8, MODE_VBLANK));
+        for _ in 0..(VBLANK_LINES as usize * DOTS_PER_LINE as usize) {
+            ppu.tick();
+        }
+        assert_eq!((ppu.ly, ppu.dot, ppu.mode), (0, 0, MODE_OAM));
     }
 
     #[test]
