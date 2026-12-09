@@ -96,8 +96,8 @@ impl Ppu {
     pub fn obj_enable(&self) -> bool {
         self.lcdc & 0x02 != 0
     }
-    /// Bit 0: BG & window priority.
-    pub fn bg_priority(&self) -> bool {
+    /// Bit 0: BG & window enable (DMG).
+    pub fn bg_enable(&self) -> bool {
         self.lcdc & 0x01 != 0
     }
 
@@ -151,8 +151,15 @@ impl Ppu {
     }
 
     /// BG layer: 32×32 tilemap (LCDC bit 3: 0 = 0x9800, 1 = 0x9C00) indexes
-    /// tiles fetched through `read`; each pixel goes through BGP.
+    /// tiles fetched through `read`; SCX/SCY scroll the map, each pixel goes
+    /// through BGP. LCDC bit 0 clear = BG off (DMG: white).
     pub fn render_bg(&mut self, read: impl Fn(u16) -> u8) {
+        if !self.bg_enable() {
+            for px in self.frame.iter_mut() {
+                *px = [255, 255, 255];
+            }
+            return;
+        }
         let map_base = if self.bg_map_9c00() {
             0x9C00u16
         } else {
@@ -160,9 +167,15 @@ impl Ppu {
         };
         for y in 0..HEIGHT {
             for x in 0..WIDTH {
-                let entry = map_base + (y / 8) as u16 * 32 + (x / 8) as u16;
-                let pixels = self.fetch_tile_row(read(entry), (y % 8) as u8, &read);
-                self.set_pixel(x, y, self.palette_color(self.bgp, pixels[x % 8]));
+                let map_y = (y as u16 + u16::from(self.scy)) & 255;
+                let map_x = (x as u16 + u16::from(self.scx)) & 255;
+                let entry = map_base + (map_y / 8) * 32 + (map_x / 8);
+                let pixels = self.fetch_tile_row(read(entry), (map_y % 8) as u8, &read);
+                self.set_pixel(
+                    x,
+                    y,
+                    self.palette_color(self.bgp, pixels[(map_x % 8) as usize]),
+                );
             }
         }
     }
@@ -181,7 +194,7 @@ mod tests {
         };
         assert!(ppu.lcd_on());
         assert!(ppu.bg_map_9c00());
-        assert!(ppu.bg_priority());
+        assert!(ppu.bg_enable());
         assert!(!ppu.window_enable());
         assert!(!ppu.bg_unsigned_tiles());
         assert!(!ppu.obj_enable());
@@ -199,7 +212,7 @@ mod tests {
                 && ppu.bg_unsigned_tiles()
                 && ppu.obj_8x16()
                 && ppu.obj_enable()
-                && ppu.bg_priority()
+                && ppu.bg_enable()
         );
         let ppu = Ppu::default();
         assert!(!ppu.lcd_on());
@@ -301,7 +314,7 @@ mod tests {
         let read = |addr: u16| vram[(addr - 0x8000) as usize];
 
         let mut ppu = Ppu {
-            lcdc: 0x08,         // unsigned tiles, map @0x9800
+            lcdc: 0x09,         // unsigned tiles, map @0x9800, BG enabled
             bgp: 0b11_10_01_00, // 0 white, 1 grey, 2 dark, 3 black
             ..Default::default()
         };
@@ -316,12 +329,73 @@ mod tests {
 
         // Second render must use the 0x9C00 map, not the 0x9800 one
         let mut ppu = Ppu {
-            lcdc: 0x18,
+            lcdc: 0x19,
             bgp: 0b11_10_01_00,
             ..Default::default()
         };
         ppu.render_bg(read);
         assert_eq!(ppu.pixel(7, 0), [0, 0, 0]); // 0x9C00 map used (0x9800 would be white)
+    }
+
+    #[test]
+    fn render_bg_scroll_bgp() {
+        let mut vram = vec![0u8; 0x2000];
+        // Tile 1 @0x8010 row 0: colour 3 at pixels 0 and 4, rest colour 0
+        vram[0x10] = 0b11_00_00_00;
+        vram[0x11] = 0b11_00_00_00;
+        vram[0x1800] = 1; // map @0x9800 entry 0
+        vram[0x1820] = 1; // map row 1, col 0 — for the SCY=1 case
+        let read = |addr: u16| vram[(addr - 0x8000) as usize];
+
+        // No scroll: tile pixel 0 (colour 3 → BGP e3 = black) at (0,0)
+        let mut ppu = Ppu {
+            lcdc: 0x09,
+            bgp: 0b11_00_01_00,
+            ..Default::default()
+        };
+        ppu.render_bg(read);
+        assert_eq!(ppu.pixel(0, 0), [0, 0, 0]);
+        assert_eq!(ppu.pixel(1, 0), [255, 255, 255]);
+
+        // SCX=1: screen x=0 shows tile pixel 1 (colour 0), x=3 shows pixel 4 (colour 3)
+        let mut ppu = Ppu {
+            lcdc: 0x09,
+            scx: 1,
+            bgp: 0b11_00_01_00,
+            ..Default::default()
+        };
+        ppu.render_bg(read);
+        assert_eq!(ppu.pixel(0, 0), [255, 255, 255]);
+        assert_eq!(ppu.pixel(3, 0), [0, 0, 0]);
+
+        // SCY=1: screen y=7 lands on tile row 0; y=0 on blank row 1
+        let mut ppu = Ppu {
+            lcdc: 0x09,
+            scy: 1,
+            bgp: 0b11_00_01_00,
+            ..Default::default()
+        };
+        ppu.render_bg(read);
+        assert_eq!(ppu.pixel(0, 7), [0, 0, 0]);
+        assert_eq!(ppu.pixel(0, 0), [255, 255, 255]);
+
+        // BGP all-zero: every colour maps to white
+        let mut ppu = Ppu {
+            lcdc: 0x09,
+            bgp: 0b00_00_00_00,
+            ..Default::default()
+        };
+        ppu.render_bg(read);
+        assert_eq!(ppu.pixel(0, 0), [255, 255, 255]);
+
+        // LCDC bit 0 clear: BG off → frame white despite map content
+        let mut ppu = Ppu {
+            lcdc: 0x08,
+            bgp: 0b11_00_01_00,
+            ..Default::default()
+        };
+        ppu.render_bg(read);
+        assert_eq!(ppu.pixel(0, 0), [255, 255, 255]);
     }
 
     #[test]
