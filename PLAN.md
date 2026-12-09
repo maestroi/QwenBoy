@@ -134,7 +134,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 ## Phase 7 — Audio (GOAL step 7, last; accuracy not required)
 
-- [ ] `gb-core/src/apu.rs` skeleton (split — new file + lib.rs wiring + timer logic + test was more than one focused change): new `gb-core/src/apu.rs` with `pub struct Apu` holding the two square channels (fields only, no timer logic yet) + the one-line `pub mod apu;` in `gb-core/src/lib.rs`. (verify: `cargo build -p gb-core` compiles)
+- [x] `gb-core/src/apu.rs` skeleton (split — new file + lib.rs wiring + timer logic + test was more than one focused change): new `gb-core/src/apu.rs` with `pub struct Apu` holding the two square channels (fields only, no timer logic yet) + the one-line `pub mod apu;` in `gb-core/src/lib.rs`. (verify: `cargo build -p gb-core` compiles) — done: `Square { freq: u16, length: u8, volume: u8 }` (raw NRx register fields, `#[derive(Default)]`) + `Apu { ch1, ch2 }`; `pub mod apu;` added to lib.rs; no logic/tests yet.
 - [ ] `gb-core/src/apu.rs`: frequency timer — freq bits → period on both channels. (verify: unit test — freq bits → period math)
 - [ ] `gb-core/src/apu.rs`: length timer — length expiry gates the channel. (verify: unit test — length math)
 - [ ] `gb-core/src/apu.rs`: volume control — per-channel volume envelope (initial volume + sweep per period, reload on trigger). (verify: unit test — envelope math)
