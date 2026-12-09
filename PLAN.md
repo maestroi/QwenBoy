@@ -91,7 +91,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] Background: tile fetch with signed/unsigned addressing. (verify: unit test)
 - [x] Background: tilemap @0x9800. (verify: unit test — synthetic tilemap renders expected pixels)
 - [x] Background: SCX/SCY scroll + LCDC bg enable + BGP palette. (verify: unit test)
-- [ ] Window: WX/WY, internal window line counter, LCDC window enable. (verify: unit test)
+- [x] Window: WX/WY, internal window line counter, LCDC window enable. (verify: unit test) — done: `wly` field + window branch in `render_bg` (LCDC bit 5 enable, bit 6 window map, `x >= wx-7`, `y >= wy`), test `render_window`.
 - [ ] Sprites: OAM scan (≤10/line) + 8×8 render. (verify: unit test with synthetic OAM)
 - [ ] Sprites: 8×16 size support. (verify: unit test)
 - [ ] Sprites: X-flip. (verify: unit test)
