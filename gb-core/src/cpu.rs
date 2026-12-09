@@ -46,6 +46,7 @@ impl Cpu {
         // take/restore so `step` can borrow the bus without double-borrowing self
         let mut bus = self.bus.take().expect("run() requires Cpu::new(bus)");
         for _ in 0..max_steps {
+            self.poll_interrupts(&mut *bus);
             if self.halted {
                 break;
             }
@@ -53,6 +54,28 @@ impl Cpu {
             bus.tick(cycles);
         }
         self.bus = Some(bus);
+    }
+
+    /// HALT wakes on a pending interrupt; with IME set the CPU dispatches it:
+    /// push PC, jump to the vector (0x0040 + bit*8), clear the IF bit, IME off.
+    fn poll_interrupts(&mut self, bus: &mut dyn Bus) {
+        let pending = bus.read(0xFF0F) & bus.read(0xFFFF) & 0x1F;
+        if pending == 0 {
+            return;
+        }
+        // shortcut: wakes even with IME off; real DMG hangs on halt-with-IME-off (halt bug)
+        self.halted = false;
+        if !self.ime {
+            return;
+        }
+        let bit = pending.trailing_zeros(); // lowest set bit = highest priority
+        self.ime = false;
+        self.sp = self.sp.wrapping_sub(1);
+        bus.write(self.sp, (self.pc >> 8) as u8);
+        self.sp = self.sp.wrapping_sub(1);
+        bus.write(self.sp, (self.pc & 0xFF) as u8);
+        self.pc = 0x0040 + (bit as u16) * 8;
+        bus.write(0xFF0F, bus.read(0xFF0F) & !(1u8 << bit));
     }
 
     pub fn flag_z(&self) -> bool {
@@ -2508,5 +2531,29 @@ mod tests {
         cpu.run(10_000);
         assert!(cpu.halted);
         assert_eq!(cpu.serial, vec![0x41, 0x80]);
+    }
+
+    /// Scheduled interrupt: EI + pending IF/IE + HALT — the handler at 0x0040 runs.
+    #[test]
+    fn interrupt_dispatch_runs_handler() {
+        let mut bus = TestBus::default();
+        // 0x0100: EI / HALT; handler 0x0040: LD A,0x42 / LD (0xC000),A / RET
+        bus.write(0x0100, 0xFB); // EI
+        bus.write(0x0101, 0x76); // HALT
+        bus.write(0x0040, 0x3E);
+        bus.write(0x0041, 0x42); // LD A,0x42
+        bus.write(0x0042, 0xEA);
+        bus.write(0x0043, 0x00);
+        bus.write(0x0044, 0xC0); // LD (0xC000),A
+        bus.write(0x0045, 0xC9); // RET
+        bus.write(0xFFFF, 0x01); // IE: timer enabled
+        bus.write(0xFF0F, 0x01); // IF: timer pending
+        let mut cpu = Cpu::new(bus);
+        cpu.run(100);
+        let bus = cpu.bus.take().unwrap();
+        assert_eq!(bus.read(0xC000), 0x42); // handler ran and stored the marker
+        assert_eq!(bus.read(0xFF0F), 0); // IF bit cleared on dispatch
+        assert!(!cpu.ime); // IME off after dispatch
+        assert!(!cpu.halted); // HALT woke on the interrupt
     }
 }

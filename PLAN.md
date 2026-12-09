@@ -79,7 +79,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] Timer overflow: TMA reload on overflow, overflow raises IF timer bit. (verify: unit tests) — done: TMA reload + `Timer.overflow` already existed (inc 63); this increment adds `gb-core/src/interrupts.rs` with the IF half (`Interrupts { iflags }` + `IF_TIMER` bit 0; IE deferred to inc 80), `RomBus` owns it, `tick()` consumes `overflow` → raises IF bit, 0xFF0F routed read/write in `RomBus`, test `timer_overflow_raises_if_timer_bit`.
 - [x] `gb-core/src/interrupts.rs`: IF/IE registers. (verify: unit test)
 - [x] EI delay slot: interrupts enabled one instruction after EI. (verify: unit test) — done: `ime_pending` flag; EI (0xFB) sets it, consumed at the top of the next `step()` (IME flips once the following instruction executes); DI consumes-then-clears so EI;DI stays disabled. Test `ei_delay_slot`; `ei_di` post-EI assertion flipped to delayed semantics.
-- [ ] Interrupt dispatch in CPU `run()`: jump to vector, clear IF; halt-wakes-on-interrupt. (verify: unit test — scheduled interrupt runs its handler)
+- [x] Interrupt dispatch in CPU `run()`: jump to vector, clear IF; halt-wakes-on-interrupt. (verify: unit test — scheduled interrupt runs its handler)
 
 ## Phase 4 — PPU (GOAL step 4)
 
