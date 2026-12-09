@@ -119,6 +119,29 @@ impl Ppu {
         }
     }
 
+    /// Address of tile `tile_idx` row `row` (2 bytes). LCDC bit 4: 0 = signed
+    /// (0x9000 + idx*16, tiles 128–255 land at 0x8800–0x8FFF), 1 = unsigned
+    /// (0x8000 + idx*16).
+    pub fn tile_row_addr(&self, tile_idx: u8, row: u8) -> u16 {
+        let base = if self.bg_unsigned_tiles() {
+            0x8000u16 + u16::from(tile_idx) * 16
+        } else {
+            0x9000u16.wrapping_add((i16::from(tile_idx as i8) * 16) as u16)
+        };
+        base + u16::from(row) * 2
+    }
+
+    /// Fetch one tile row as 8 colour indices (x=0 is bit 15 of the hi byte).
+    pub fn fetch_tile_row(&self, tile_idx: u8, row: u8, read: impl Fn(u16) -> u8) -> [u8; 8] {
+        let addr = self.tile_row_addr(tile_idx, row);
+        let row16 = ((read(addr) as u16) << 8) | read(addr.wrapping_add(1)) as u16;
+        let mut pixels = [0u8; 8];
+        for (x, px) in pixels.iter_mut().enumerate() {
+            *px = ((row16 >> (14 - 2 * x)) & 3) as u8;
+        }
+        pixels
+    }
+
     /// Minimal render pass: fill the whole frame with BG colour 0 via BGP.
     pub fn render_solid_bgp(&mut self) {
         let rgb = self.palette_color(self.bgp, 0);
@@ -210,6 +233,40 @@ mod tests {
         };
         ppu.render_solid_bgp();
         assert!(ppu.frame.iter().all(|px| *px == [0, 0, 0]));
+    }
+
+    #[test]
+    fn tile_fetch_signed_unsigned() {
+        let mut vram = vec![0u8; 0x1800]; // 0x8000..0x97FF
+                                          // Unsigned tile 1 row 0 @0x8010: hi 0b11_10_01_00 -> pixels 3,2,1,0
+        vram[0x10] = 0b11_10_01_00;
+        // Signed tile 0x80 (-128) row 7 @0x9000-0x800+14=0x880E: hi 0xFF -> 3,3,3,3
+        vram[0x080E] = 0xFF;
+        let read = |addr: u16| vram[(addr - 0x8000) as usize];
+
+        let unsigned = Ppu {
+            lcdc: 0x08, // bit 4 set: unsigned 0x8000 addressing
+            ..Default::default()
+        };
+        assert_eq!(unsigned.tile_row_addr(1, 0), 0x8010);
+        assert_eq!(unsigned.tile_row_addr(0xFF, 7), 0x8FFE);
+        assert_eq!(
+            unsigned.fetch_tile_row(1, 0, read),
+            [3, 2, 1, 0, 0, 0, 0, 0]
+        );
+
+        let signed = Ppu {
+            lcdc: 0x00, // bit 4 clear: signed 0x9000 addressing
+            ..Default::default()
+        };
+        assert_eq!(signed.tile_row_addr(0, 0), 0x9000);
+        assert_eq!(signed.tile_row_addr(0x7F, 7), 0x97FE);
+        assert_eq!(signed.tile_row_addr(0x80, 7), 0x880E);
+        assert_eq!(signed.tile_row_addr(0xFF, 0), 0x8FF0);
+        assert_eq!(
+            signed.fetch_tile_row(0x80, 7, read),
+            [3, 3, 3, 3, 0, 0, 0, 0]
+        );
     }
 
     #[test]
