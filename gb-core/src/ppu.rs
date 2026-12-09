@@ -28,6 +28,7 @@ pub struct Ppu {
     pub obp0: u8, // 0xFF48 OBJ palette 0
     pub obp1: u8, // 0xFF49 OBJ palette 1
     pub frame: Vec<Rgb>,
+    pub bg_index: Vec<u8>, // BG/window colour index per pixel (OBJ priority)
 }
 
 impl Default for Ppu {
@@ -48,6 +49,7 @@ impl Default for Ppu {
             obp0: 0,
             obp1: 0,
             frame: vec![[0, 0, 0]; WIDTH * HEIGHT],
+            bg_index: vec![0; WIDTH * HEIGHT],
         }
     }
 }
@@ -168,6 +170,7 @@ impl Ppu {
             for px in self.frame.iter_mut() {
                 *px = [255, 255, 255];
             }
+            self.bg_index.fill(0);
             return;
         }
         let map_base = if self.bg_map_9c00() {
@@ -196,11 +199,9 @@ impl Ppu {
                 };
                 let entry = base + (map_y / 8) * 32 + (map_x / 8);
                 let pixels = self.fetch_tile_row(read(entry), (map_y % 8) as u8, &read);
-                self.set_pixel(
-                    x,
-                    y,
-                    self.palette_color(self.bgp, pixels[(map_x % 8) as usize]),
-                );
+                let ci = pixels[(map_x % 8) as usize];
+                self.bg_index[y * WIDTH + x] = ci;
+                self.set_pixel(x, y, self.palette_color(self.bgp, ci));
             }
             if window_line && win_x_start < WIDTH {
                 self.wly = self.wly.wrapping_add(1);
@@ -229,9 +230,10 @@ impl Ppu {
 
     /// OBJ layer: per scanline, scan OAM (≤10 sprites) and draw each 8×8 or
     /// 8×16 sprite (LCDC bit 2) over the frame buffer — colour index 0 is
-    /// transparent, colours go through OBP0. Sprites always use unsigned tile
-    /// addressing (0x8000 base, LCDC bit 4 ignored). OAM flags bit 5 X-flips
-    /// the row. BG priority and OBP1 are later increments.
+    /// transparent. Sprites always use unsigned tile addressing (0x8000 base,
+    /// LCDC bit 4 ignored). OAM flags bit 5 X-flips the row, bit 4 selects
+    /// OBP1 instead of OBP0, bit 7 puts the sprite behind BG/window colour
+    /// indices 1–3 (colour 0 BG always shows the sprite).
     pub fn render_sprites(&mut self, oam: &[u8], read: impl Fn(u16) -> u8) {
         if !self.obj_enable() {
             return;
@@ -254,6 +256,11 @@ impl Ppu {
                 let addr = 0x8000u16 + tile * 16 + row_in_tile * 2;
                 let row16 = ((read(addr) as u16) << 8) | read(addr.wrapping_add(1)) as u16;
                 let bits = self.fetch_row_bits(row16);
+                let pal = if entry[3] & 0x10 != 0 {
+                    self.obp1
+                } else {
+                    self.obp0
+                };
                 for col in 0..8usize {
                     // OAM flags bit 5: X-flip mirrors the row within the sprite.
                     let ci = if entry[3] & 0x20 != 0 {
@@ -262,8 +269,13 @@ impl Ppu {
                         bits[col]
                     };
                     let px = sx + col as i16;
-                    if ci != 0 && px >= 0 && px < WIDTH as i16 {
-                        self.set_pixel(px as usize, y, self.palette_color(self.obp0, ci));
+                    // OAM flags bit 7: hide behind BG/window colour indices 1–3.
+                    let behind_bg = entry[3] & 0x80 != 0
+                        && px >= 0
+                        && (px as usize) < WIDTH
+                        && self.bg_index[y * WIDTH + px as usize] != 0;
+                    if ci != 0 && px >= 0 && px < WIDTH as i16 && !behind_bg {
+                        self.set_pixel(px as usize, y, self.palette_color(pal, ci));
                     }
                 }
             }
@@ -666,5 +678,59 @@ mod tests {
         flipped.render_sprites(&oam, read);
         assert_eq!(flipped.pixel(26, 10), [170, 170, 170]);
         assert_eq!(flipped.pixel(21, 10), [0, 0, 0]);
+    }
+
+    #[test]
+    fn render_sprites_priority_obp() {
+        // Fake VRAM: tile 0 all colour 1 (rows 0x5555), tile 1 row 0 colour 1
+        // at col 1, tile 2 all colour 0. BG map row 1 col 2 → tile 2, rest 0.
+        let mut vram = vec![0u8; 0x2000];
+        vram[0x1000..0x1010].fill(0x55); // tile 0 (signed 0x9000)
+        vram[0x10] = 0x10; // tile 1 row 0: col 1 colour 1
+        vram[0x1822] = 2; // map row 1 col 2 → tile 2 (colour 0)
+        let read = |addr: u16| vram[(addr - 0x8000) as usize];
+        // Sprite at (Y=26, X=28) → screen (20, 10); row 0 col 1 → x=21, over
+        // BG map col 2 (tile 2, colour 0). Flags bit 4 → OBP1 palette.
+        let mut oam = vec![0u8; 4 * 4];
+        oam[0] = 26;
+        oam[1] = 28;
+        oam[2] = 1;
+        oam[3] = 0x90; // bit 4 (OBP1) + bit 7 (BG priority)
+        let mut ppu = Ppu {
+            lcdc: 0x03, // OBJ + BG enable
+            bgp: 0xE4,  // BG colour 1 → 170
+            obp0: 0xE4, // colour 1 → 170
+            obp1: 0x1B, // colour 1 → 85
+            ..Default::default()
+        };
+        ppu.render_bg(read);
+        ppu.render_sprites(&oam, read);
+        // BG colour 0 there → sprite wins, via OBP1 not OBP0.
+        assert_eq!(ppu.pixel(21, 10), [85, 85, 85]);
+        // Same flags over BG colour 1 (X=20 → x=13, map col 1 → tile 0):
+        // bit 7 hides the sprite behind the BG.
+        oam[1] = 20;
+        let mut hidden = Ppu {
+            lcdc: 0x03,
+            bgp: 0xE4,
+            obp0: 0xE4,
+            obp1: 0x1B,
+            ..Default::default()
+        };
+        hidden.render_bg(read);
+        hidden.render_sprites(&oam, read);
+        assert_eq!(hidden.pixel(13, 10), [170, 170, 170]); // BG colour 1 via BGP
+                                                           // Bit 7 clear: sprite draws over the BG.
+        oam[3] = 0x10;
+        let mut plain = Ppu {
+            lcdc: 0x03,
+            bgp: 0xE4,
+            obp0: 0xE4,
+            obp1: 0x1B,
+            ..Default::default()
+        };
+        plain.render_bg(read);
+        plain.render_sprites(&oam, read);
+        assert_eq!(plain.pixel(13, 10), [85, 85, 85]);
     }
 }
