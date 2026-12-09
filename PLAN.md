@@ -90,7 +90,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [!] `scripts/evidence.sh`: drop the dead stub skip — the one edit to the 46-line script (read it whole; requires the increment above; NOTES inc 7: "remove when emulation lands"): delete the `*"not implemented"*) echo "skipped: gb-cli not implemented yet"; exit 0 ;;` case arm + its `shortcut:` comment (~lines 14, 17), keeping the re-raise (`printf '%s\n' "$out" >&2; exit 1`) for any other gb-cli failure — a stale skip would let a regression pass evidence silently. (verify: `sh scripts/evidence.sh` → `evidence: OK (frames=240, colors=2)` exit 0, `frame.ppm` + `evidence.txt` written into `.git/openloop-evidence/`; colors=2 is expected — the python parser stops its header scan after `255` and counts the trailing newline as one pixel byte; ≥ min 1 either way; `./verify.sh` green)
 - [x] Background: tile fetch with signed/unsigned addressing. (verify: unit test)
 - [x] Background: tilemap @0x9800. (verify: unit test — synthetic tilemap renders expected pixels)
-- [ ] Background: SCX/SCY scroll + LCDC bg enable + BGP palette. (verify: unit test)
+- [x] Background: SCX/SCY scroll + LCDC bg enable + BGP palette. (verify: unit test)
 - [ ] Window: WX/WY, internal window line counter, LCDC window enable. (verify: unit test)
 - [ ] Sprites: OAM scan (≤10/line) + 8×8 render. (verify: unit test with synthetic OAM)
 - [ ] Sprites: 8×16 size support. (verify: unit test)
