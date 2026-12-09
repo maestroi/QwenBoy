@@ -10,6 +10,10 @@ pub struct Square {
     pub volume: u8,
     /// Length ticks left; 0 = expired (channel silent). Loaded by `trigger()`.
     pub length_remaining: u16,
+    /// Current envelope volume (0–15), swept by `tick_env()`.
+    pub env_volume: u8,
+    /// 256-cycle ticks until the next envelope sweep; rate = NRx2 bits 7–4.
+    pub env_remaining: u16,
 }
 
 #[derive(Default)]
@@ -27,6 +31,32 @@ impl Square {
     /// Length timer: NRx1 low 6 bits count 256-cycle ticks until the channel goes silent.
     pub fn trigger(&mut self) {
         self.length_remaining = 64 - (self.length & 0x3F) as u16;
+        self.reload_volume();
+    }
+
+    /// Envelope reload (on trigger): NRx2 bits 2–0 initial volume, bits 7–4 sweep rate.
+    pub fn reload_volume(&mut self) {
+        self.env_volume = self.volume & 0x07;
+        self.env_remaining = (self.volume >> 4) as u16 * 256;
+    }
+
+    /// Envelope clock (one 256-cycle tick): sweeps volume by the NRx2 direction bit
+    /// (bit 3: 1 = up, 0 = down) every `rate` periods; rate 0 never sweeps.
+    pub fn tick_env(&mut self) {
+        let rate = (self.volume >> 4) as u16;
+        if rate == 0 {
+            return;
+        }
+        if self.env_remaining == 0 {
+            self.env_remaining = rate * 256;
+            if self.volume & 0x08 != 0 {
+                self.env_volume = (self.env_volume + 1).min(15);
+            } else {
+                self.env_volume = self.env_volume.saturating_sub(1);
+            }
+        } else {
+            self.env_remaining -= 1;
+        }
     }
 
     /// Length expiry gates the channel: silent once the timer runs out.
@@ -66,5 +96,49 @@ mod tests {
         assert_eq!(apu.ch1.length_remaining, 1);
         apu.ch1.length_remaining = 0; // expiry
         assert!(!apu.ch1.active());
+    }
+
+    #[test]
+    fn envelope_math() {
+        let mut apu = Apu::default();
+        // NRx2 0x15: rate 1 (bits 7–4), direction down (bit 3 = 0), initial volume 5
+        apu.ch1.volume = 0x15;
+        apu.ch1.trigger(); // envelope reloads on trigger
+        assert_eq!(apu.ch1.env_volume, 5);
+        assert_eq!(apu.ch1.env_remaining, 256);
+        apu.ch1.tick_env(); // one tick, no sweep yet
+        assert_eq!(apu.ch1.env_volume, 5);
+        for _ in 0..256 {
+            apu.ch1.tick_env(); // ticks 2–257: sweep #1 on the 257th
+        }
+        assert_eq!(apu.ch1.env_volume, 4);
+        // 5 more sweeps (257 ticks apart): 4→0, then clamp at 0 (no wrap)
+        for _ in 0..(256 * 5 + 5) {
+            apu.ch1.tick_env();
+        }
+        assert_eq!(apu.ch1.env_volume, 0);
+        // NRx2 0x2B: rate 2, direction up (bit 3 = 1), initial volume 3
+        apu.ch2.volume = 0x2B;
+        apu.ch2.trigger();
+        assert_eq!(apu.ch2.env_volume, 3);
+        assert_eq!(apu.ch2.env_remaining, 512);
+        for _ in 0..513 {
+            apu.ch2.tick_env(); // sweep #1 on the 513th tick
+        }
+        assert_eq!(apu.ch2.env_volume, 4);
+        // up sweeps clamp at 15 (4-bit volume)
+        apu.ch2.volume = 0x1B; // rate 1, up, initial 3
+        apu.ch2.reload_volume();
+        for _ in 0..(13 * 257) {
+            apu.ch2.tick_env(); // 13 sweeps: 3+13 = 16 → clamped 15
+        }
+        assert_eq!(apu.ch2.env_volume, 15);
+        // rate 0 → never sweeps
+        apu.ch1.volume = 0x04;
+        apu.ch1.reload_volume();
+        for _ in 0..1000 {
+            apu.ch1.tick_env();
+        }
+        assert_eq!(apu.ch1.env_volume, 4);
     }
 }
