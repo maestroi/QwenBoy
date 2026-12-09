@@ -96,12 +96,14 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] Sprites: 8×16 size support. (verify: unit test)
 - [x] Sprites: X-flip. (verify: unit test)
 - [x] Sprites: bg-behind-sprite priority (colour 0) + OBP0/OBP1. (verify: unit test)
-- [ ] Run `roms/dmg-acid2.gb`; compare final frame to the reference image (pixel-exact or per the ROM's documented tolerance). (verify: paste real diff output into NOTES.md; raise `evidence.min` to the frame's actual distinct-colour count)
+- [ ] Run `roms/dmg-acid2.gb` with `--screenshot` and compare the final frame to `roms/dmg-acid2-reference.png` (pixel-exact or per the ROM's documented tolerance); append the real diff output and the frame's distinct-colour count to NOTES.md (append only; no code edit). (verify: NOTES.md gains an entry with the real diff output and colour count)
+- [ ] Raise `evidence.min` to the distinct-colour count recorded by the previous increment (one-file edit; ratchet: raise, never lower). (verify: `./verify.sh` passes with the new min)
 
 ## Phase 5 — Joypad (GOAL step 5)
 
 - [ ] Joypad: P1 @0xFF00 select (buttons vs d-pad) + key matrix read. (verify: unit test select/read)
-- [ ] `gb-cli` accepts a scripted input file (`frame:key` lines). (verify: CLI replay drives a test pattern)
+- [ ] `gb-cli` accepts a scripted input file: `--input FILE` argument, read and parse `frame:key` lines into a per-frame key map (main.rs only; no replay yet). (verify: `cargo build -p gb-cli` compiles)
+- [ ] Drive the emulator from the parsed script: per-frame run loop applying each frame's keys. (verify: CLI replay drives a test pattern)
 
 ## Phase 6 — Frontends (GOAL step 6)
 
@@ -111,8 +113,10 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [ ] New workspace member `gb-sdl`: SDL2 window that opens. (verify: `cargo build -p gb-sdl`; window opens manually)
 - [ ] `gb-sdl` render loop: blit frame texture, paced at 60 fps. (verify: run manually; frame visible and paced)
 - [ ] Download Tobu Tobu Girl (MIT/CC) into `roms/` (git-ignored). (verify: `ls roms/` shows it; `git status` shows none of them)
-- [ ] Boot Tobu Tobu Girl in `gb-sdl` and screenshot the title screen. (verify: title screen visible; paste evidence output into NOTES.md; raise `evidence.min`)
-- [ ] Playable: scripted button presses (start/jump) via the CLI input file produce a gameplay frame that differs pixel-wise from the title frame. (verify: paste real evidence output into NOTES.md; raise `evidence.min`)
+- [ ] Boot Tobu Tobu Girl in `gb-sdl` and screenshot the title screen. (verify: title screen visible in the screenshot)
+- [ ] Record the title-screen evidence: paste the real evidence output into NOTES.md and raise `evidence.min` to the title frame's distinct-colour count (append + one-file edit; ratchet: raise, never lower). (verify: `./verify.sh` passes with the new min)
+- [ ] Playable: scripted button presses (start/jump) via the CLI input file produce a gameplay frame that differs pixel-wise from the title frame. (verify: the produced gameplay frame differs pixel-wise from the title frame)
+- [ ] Record the gameplay evidence: paste the real evidence output into NOTES.md and raise `evidence.min` to the gameplay frame's distinct-colour count (append + one-file edit; ratchet: raise, never lower). (verify: `./verify.sh` passes with the new min)
 
 ## Phase 7 — Audio (GOAL step 7, last; accuracy not required)
 
