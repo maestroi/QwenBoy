@@ -63,7 +63,8 @@ impl Mbc1 {
                 let bank = (self.rom_bank_low as u16) | ((self.ram_bank_high as u16) << 5);
                 // Bank 0 is not selectable in the switchable window: 0 selects bank 1.
                 let bank = if bank == 0 { 1 } else { bank };
-                rom.get(((bank << 14) | (addr & 0x3FFF)) as usize)
+                // Widen before shifting: bank << 14 overflows u16 for bank >= 4.
+                rom.get((bank as usize) << 14 | (addr as usize & 0x3FFF))
                     .copied()
                     .unwrap_or(0xFF)
             }
@@ -146,5 +147,28 @@ mod tests {
         assert!(mbc.ram_enabled);
         assert_eq!(mbc.rom_bank_low, 0x01);
         assert_eq!(mbc.ram_bank_high, 0x00);
+    }
+
+    #[test]
+    fn mbc1_bank_switching() {
+        // Fake 4-bank ROM: 4 × 16 KiB, every byte equals its bank number.
+        let rom: Vec<u8> = (0..4).flat_map(|b| vec![b as u8; 0x4000]).collect();
+        let mut mbc = Mbc1::default();
+
+        // Boot: rom_bank_low=0 maps to bank 1 — bank 0's bytes must NOT come back.
+        assert_eq!(mbc.read(0x4000, &rom), 1);
+
+        // Switchable bank 2: same bank at different offsets in the window.
+        mbc.write(0x2000, 2);
+        assert_eq!(mbc.read(0x4000, &rom), 2);
+        assert_eq!(mbc.read(0x6000, &rom), 2);
+
+        // Fixed window stays bank 0 even with bank 2 selected.
+        assert_eq!(mbc.read(0x0100, &rom), 0);
+        assert_eq!(mbc.read(0x3FFF, &rom), 0);
+
+        // RAM-mode high bits: bank 2 | 1<<5 = 34 is OOB → 0xFF.
+        mbc.write(0x4000, 1);
+        assert_eq!(mbc.read(0x4000, &rom), 0xFF);
     }
 }
