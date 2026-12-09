@@ -149,6 +149,23 @@ impl Ppu {
             *px = rgb;
         }
     }
+
+    /// BG layer: 32×32 tilemap (LCDC bit 3: 0 = 0x9800, 1 = 0x9C00) indexes
+    /// tiles fetched through `read`; each pixel goes through BGP.
+    pub fn render_bg(&mut self, read: impl Fn(u16) -> u8) {
+        let map_base = if self.bg_map_9c00() {
+            0x9C00u16
+        } else {
+            0x9800u16
+        };
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                let entry = map_base + (y / 8) as u16 * 32 + (x / 8) as u16;
+                let pixels = self.fetch_tile_row(read(entry), (y % 8) as u8, &read);
+                self.set_pixel(x, y, self.palette_color(self.bgp, pixels[x % 8]));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -267,6 +284,44 @@ mod tests {
             signed.fetch_tile_row(0x80, 7, read),
             [3, 3, 3, 3, 0, 0, 0, 0]
         );
+    }
+
+    #[test]
+    fn render_bg_tilemap() {
+        let mut vram = vec![0u8; 0x2000]; // 0x8000..0x9FFF
+                                          // Tile 1 @0x8010 row 0: pixels 3,2,1,0,3,2,1,0
+        vram[0x10] = 0b11_10_01_00;
+        vram[0x11] = 0b11_10_01_00;
+        // Map @0x9800: top-left tile = 1, rest blank (tile 0 = all zeros)
+        vram[0x1800] = 1;
+        // Map select test: LCDC bit 3 → 0x9C00 map; tile 2 row 0 all colour 3
+        vram[0x1C00] = 2; // 0x9C00 entry 0
+        vram[0x20] = 0xFF; // tile 2 @0x8020 row 0: both bytes 0xFF -> all colour 3
+        vram[0x21] = 0xFF;
+        let read = |addr: u16| vram[(addr - 0x8000) as usize];
+
+        let mut ppu = Ppu {
+            lcdc: 0x08,         // unsigned tiles, map @0x9800
+            bgp: 0b11_10_01_00, // 0 white, 1 grey, 2 dark, 3 black
+            ..Default::default()
+        };
+        ppu.render_bg(read);
+        assert_eq!(ppu.pixel(0, 0), [0, 0, 0]); // colour 3
+        assert_eq!(ppu.pixel(1, 0), [85, 85, 85]); // colour 2
+        assert_eq!(ppu.pixel(2, 0), [170, 170, 170]); // colour 1
+        assert_eq!(ppu.pixel(3, 0), [255, 255, 255]); // colour 0
+        assert_eq!(ppu.pixel(4, 0), [0, 0, 0]);
+        assert_eq!(ppu.pixel(8, 0), [255, 255, 255]); // tile 0: blank
+        assert_eq!(ppu.pixel(0, 8), [255, 255, 255]); // map row 1: blank
+
+        // Second render must use the 0x9C00 map, not the 0x9800 one
+        let mut ppu = Ppu {
+            lcdc: 0x18,
+            bgp: 0b11_10_01_00,
+            ..Default::default()
+        };
+        ppu.render_bg(read);
+        assert_eq!(ppu.pixel(7, 0), [0, 0, 0]); // 0x9C00 map used (0x9800 would be white)
     }
 
     #[test]
