@@ -1,4 +1,5 @@
 use crate::cartridge::Mbc1;
+use crate::interrupts::{Interrupts, IF_TIMER};
 use crate::timer::Timer;
 
 /// DMG memory map regions. Unhandled addresses read 0xFF (floating bus) and drop writes.
@@ -72,6 +73,7 @@ pub struct RomBus {
     ram: RamBus,
     timer: Timer,
     mbc: Mbc1,
+    interrupts: Interrupts,
 }
 
 impl RomBus {
@@ -81,6 +83,7 @@ impl RomBus {
             ram,
             timer: Timer::default(),
             mbc: Mbc1::default(),
+            interrupts: Interrupts::default(),
         }
     }
 }
@@ -90,6 +93,7 @@ impl Bus for RomBus {
         match addr {
             CART_START..=CART_END => self.mbc.read(addr, &self.rom),
             0xFF04..=0xFF07 => self.timer.read(addr as u8),
+            0xFF0F => self.interrupts.iflags,
             _ => self.ram.read(addr),
         }
     }
@@ -100,12 +104,17 @@ impl Bus for RomBus {
             // 0x6000–0x7FFF: cartridge-RAM window — MBC1 cart RAM not implemented yet, dropped.
             0x6000..=CART_END => {}
             0xFF04..=0xFF07 => self.timer.write(addr as u8, val),
+            0xFF0F => self.interrupts.iflags = val & 0x1F,
             _ => self.ram.write(addr, val),
         }
     }
 
     fn tick(&mut self, cycles: u32) {
         self.timer.tick(cycles);
+        if self.timer.overflow {
+            self.timer.overflow = false; // consumed: raise the IF timer bit
+            self.interrupts.iflags |= IF_TIMER;
+        }
     }
 }
 
@@ -151,6 +160,20 @@ mod tests {
         assert_eq!(bus.read(0xFF05), 0x01); // TIMA incremented once
         bus.write(0xFF04, 0x00);
         assert_eq!(bus.read(0xFF04), 0x00); // DIV write clears DIV
+    }
+
+    #[test]
+    fn timer_overflow_raises_if_timer_bit() {
+        let mut bus = RomBus::new(vec![], RamBus::new());
+        bus.write(0xFF06, 0x10); // TMA
+        bus.write(0xFF05, 0xFF); // TIMA one step from wrapping
+        bus.write(0xFF07, 0x81); // enabled, 16-cycle rate
+        assert_eq!(bus.read(0xFF0F), 0x00); // no request before overflow
+        bus.tick(16);
+        assert_eq!(bus.read(0xFF05), 0x10); // TIMA wrapped -> TMA reloaded
+        assert_eq!(bus.read(0xFF0F) & IF_TIMER, IF_TIMER); // IF timer bit raised
+        bus.write(0xFF0F, 0x00);
+        assert_eq!(bus.read(0xFF0F), 0x00); // clearable by writing
     }
 
     #[test]
