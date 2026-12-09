@@ -108,6 +108,24 @@ impl Ppu {
     pub fn set_pixel(&mut self, x: usize, y: usize, rgb: Rgb) {
         self.frame[y * WIDTH + x] = rgb;
     }
+
+    /// DMG palette: 2 bits per entry; 0 white, 1 light grey, 2 dark grey, 3 black.
+    pub fn palette_color(&self, bgp: u8, idx: u8) -> Rgb {
+        match (bgp >> (idx * 2)) & 0x03 {
+            0 => [255, 255, 255],
+            1 => [170, 170, 170],
+            2 => [85, 85, 85],
+            _ => [0, 0, 0],
+        }
+    }
+
+    /// Minimal render pass: fill the whole frame with BG colour 0 via BGP.
+    pub fn render_solid_bgp(&mut self) {
+        let rgb = self.palette_color(self.bgp, 0);
+        for px in self.frame.iter_mut() {
+            *px = rgb;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -176,6 +194,22 @@ mod tests {
             ppu.tick();
         }
         assert_eq!((ppu.ly, ppu.dot, ppu.mode), (0, 0, MODE_OAM));
+    }
+
+    #[test]
+    fn render_solid_bgp() {
+        let mut ppu = Ppu {
+            bgp: 0b11_10_01_00, // entry 0 = white
+            ..Default::default()
+        };
+        ppu.render_solid_bgp();
+        assert!(ppu.frame.iter().all(|px| *px == [255, 255, 255]));
+        let mut ppu = Ppu {
+            bgp: 0b00_00_00_11, // entry 0 = black
+            ..Default::default()
+        };
+        ppu.render_solid_bgp();
+        assert!(ppu.frame.iter().all(|px| *px == [0, 0, 0]));
     }
 
     #[test]
