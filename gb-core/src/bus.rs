@@ -94,6 +94,7 @@ impl Bus for RomBus {
             CART_START..=CART_END => self.mbc.read(addr, &self.rom),
             0xFF04..=0xFF07 => self.timer.read(addr as u8),
             0xFF0F => self.interrupts.iflags,
+            0xFFFF => self.interrupts.ienable,
             _ => self.ram.read(addr),
         }
     }
@@ -105,6 +106,7 @@ impl Bus for RomBus {
             0x6000..=CART_END => {}
             0xFF04..=0xFF07 => self.timer.write(addr as u8, val),
             0xFF0F => self.interrupts.iflags = val & 0x1F,
+            0xFFFF => self.interrupts.ienable = val & 0x1F,
             _ => self.ram.write(addr, val),
         }
     }
@@ -174,6 +176,17 @@ mod tests {
         assert_eq!(bus.read(0xFF0F) & IF_TIMER, IF_TIMER); // IF timer bit raised
         bus.write(0xFF0F, 0x00);
         assert_eq!(bus.read(0xFF0F), 0x00); // clearable by writing
+    }
+
+    #[test]
+    fn ie_register_reads_and_writes() {
+        let mut bus = RomBus::new(vec![], RamBus::new());
+        assert_eq!(bus.read(0xFFFF), 0x00); // disabled at reset
+        bus.write(0xFFFF, 0x1F);
+        assert_eq!(bus.read(0xFFFF), 0x1F);
+        bus.write(0xFFFF, 0xFF); // bits 5–7 ignored, like IF
+        assert_eq!(bus.read(0xFFFF), 0x1F);
+        assert_eq!(bus.read(0xFF0F), 0x00); // IE and IF are independent
     }
 
     #[test]

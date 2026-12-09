@@ -77,7 +77,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 
 - [x] `gb-core/src/timer.rs`: DIV tick + TIMA increments on DIV falling edge. (verify: unit tests) (done via inc 63 timer core)
 - [x] Timer overflow: TMA reload on overflow, overflow raises IF timer bit. (verify: unit tests) — done: TMA reload + `Timer.overflow` already existed (inc 63); this increment adds `gb-core/src/interrupts.rs` with the IF half (`Interrupts { iflags }` + `IF_TIMER` bit 0; IE deferred to inc 80), `RomBus` owns it, `tick()` consumes `overflow` → raises IF bit, 0xFF0F routed read/write in `RomBus`, test `timer_overflow_raises_if_timer_bit`.
-- [ ] `gb-core/src/interrupts.rs`: IF/IE registers. (verify: unit test)
+- [x] `gb-core/src/interrupts.rs`: IF/IE registers. (verify: unit test)
 - [ ] EI delay slot: interrupts enabled one instruction after EI. (verify: unit test)
 - [ ] Interrupt dispatch in CPU `run()`: jump to vector, clear IF; halt-wakes-on-interrupt. (verify: unit test — scheduled interrupt runs its handler)
 
