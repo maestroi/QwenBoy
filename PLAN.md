@@ -119,12 +119,15 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [!] Boot Tobu Tobu Girl in `gb-sdl` and screenshot the title screen. (verify: title screen visible in the screenshot)
 - [!] Record the title-screen evidence: paste the real evidence output into NOTES.md and raise `evidence.min` to the title frame's distinct-colour count (append + one-file edit; ratchet: raise, never lower). (verify: `./verify.sh` passes with the new min)
 - [ ] Playable 1/2 — gameplay frame via scripted input: write a scripted-input file with start/jump presses and run `cargo run -q --release -p gb-cli -- --frames N --input FILE --screenshot /tmp/opencode/gameplay.ppm roms/tobudx.gb` (run only — `--input` replay and real-frame `--screenshot` exist since incs 106/117; no code edit). (verify: exit 0, gameplay.ppm written; if the frame is solid white the game is not really running — record that in NOTES.md and stop, do not fake a difference)
-- [ ] Playable 2/2 — title baseline + pixel diff: screenshot the title frame by running `gb-cli` on `roms/tobudx.gb` without `--input`, then diff it pixel-wise against the 1/2 gameplay frame (throwaway PNG/PPM decoder per inc 99 — no PIL/ImageMagick on this box). (verify: the produced gameplay frame differs pixel-wise from the title frame)
-- [ ] Record the gameplay evidence: paste the real evidence output into NOTES.md and raise `evidence.min` to the gameplay frame's distinct-colour count (append + one-file edit; ratchet: raise, never lower). (verify: `./verify.sh` passes with the new min)
+- [ ] Playable 2/2 — title baseline: screenshot the title frame by running `gb-cli` on `roms/tobudx.gb` without `--input`. (verify: exit 0, title-frame PPM written)
+- [ ] Playable 2/2 — pixel diff: diff the title frame pixel-wise against the 1/2 gameplay frame (throwaway PNG/PPM decoder per inc 99 — no PIL/ImageMagick on this box). (verify: the produced gameplay frame differs pixel-wise from the title frame)
+- [ ] Record the gameplay evidence: paste the real evidence output into NOTES.md (append only; no code edit). (verify: NOTES.md gains an entry with the real evidence output)
+- [ ] Raise `evidence.min` to the gameplay frame's distinct-colour count (one-file edit; ratchet: raise, never lower). (verify: `./verify.sh` passes with the new min)
 
 ## Phase 7 — Audio (GOAL step 7, last; accuracy not required)
 
-- [ ] `gb-core/src/apu.rs`: two square channels — frequency + length timers (`pub mod apu;` in lib.rs; freq bits → period, length expiry gates the channel). (verify: unit test — frequency + length math)
+- [ ] `gb-core/src/apu.rs`: two square channels — frequency timer (`pub mod apu;` in lib.rs; freq bits → period). (verify: unit test — freq bits → period math)
+- [ ] `gb-core/src/apu.rs`: length timer — length expiry gates the channel. (verify: unit test — length math)
 - [ ] `gb-core/src/apu.rs`: volume control — per-channel volume envelope (initial volume + sweep per period, reload on trigger). (verify: unit test — envelope math)
 - [ ] `gb-core/src/apu.rs`: `sample()` returns i16 mix of the channels. (verify: unit test)
 - [ ] CPU writes to 0xFF1x/0xFF2x feed the APU. (verify: CLI run stays silent-but-correct)
