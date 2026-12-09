@@ -95,7 +95,7 @@ Ordered increments toward GOAL.md. Each `- [ ]` is one focused change (~10 min):
 - [x] Sprites: OAM scan (≤10/line) + 8×8 render. (verify: unit test with synthetic OAM)
 - [x] Sprites: 8×16 size support. (verify: unit test)
 - [x] Sprites: X-flip. (verify: unit test)
-- [ ] Sprites: bg-behind-sprite priority (colour 0) + OBP0/OBP1. (verify: unit test)
+- [x] Sprites: bg-behind-sprite priority (colour 0) + OBP0/OBP1. (verify: unit test)
 - [ ] Run `roms/dmg-acid2.gb`; compare final frame to the reference image (pixel-exact or per the ROM's documented tolerance). (verify: paste real diff output into NOTES.md; raise `evidence.min` to the frame's actual distinct-colour count)
 
 ## Phase 5 — Joypad (GOAL step 5)
